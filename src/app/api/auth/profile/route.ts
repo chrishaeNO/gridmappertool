@@ -63,6 +63,13 @@ export async function PUT(request: NextRequest) {
       }
 
       // Verify current password
+      if (!userWithPassword.password) {
+        return NextResponse.json(
+          { error: 'Password changes are not available for this account' },
+          { status: 400 }
+        );
+      }
+
       const isCurrentPasswordValid = await bcrypt.compare(
         validatedData.currentPassword,
         userWithPassword.password

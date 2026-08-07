@@ -49,11 +49,7 @@ export default function MapboxSelector({ onImageSelect, onClose }: MapboxSelecto
   const mapboxToken = process.env.NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN;
 
   useEffect(() => {
-    console.log('MapboxSelector component mounted');
-    console.log('Mapbox token check:', mapboxToken ? 'Token found' : 'No token');
-    console.log('Full token:', mapboxToken);
     if (!mapboxToken) {
-      console.error('Mapbox token missing');
       toast({
         variant: 'destructive',
         title: 'Mapbox Not Configured',
@@ -387,7 +383,6 @@ export default function MapboxSelector({ onImageSelect, onClose }: MapboxSelecto
             onMouseMove={handleMouseMove}
             cursor={isSelecting ? 'crosshair' : 'grab'}
             onLoad={() => {
-              console.log('Mapbox map loaded successfully');
               setMapLoaded(true);
               setTimeout(() => {
                 if (mapRef.current) {
@@ -396,7 +391,6 @@ export default function MapboxSelector({ onImageSelect, onClose }: MapboxSelecto
               }, 200);
             }}
             onError={(error) => {
-              console.error('Mapbox error:', error);
               setMapLoaded(false);
               toast({
                 variant: 'destructive',
