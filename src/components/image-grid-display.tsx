@@ -270,6 +270,26 @@ function ImageGridDisplay({
     }
   }, [gridData, onGridCropChange, isReadOnly]);
 
+  useEffect(() => {
+    const handleGlobalMouseUp = () => {
+      if (isDragging) {
+        setIsDragging(false);
+        document.body.style.cursor = '';
+        document.body.style.userSelect = '';
+      }
+    };
+
+    if (isDragging) {
+      document.addEventListener('mouseup', handleGlobalMouseUp);
+      document.addEventListener('mouseleave', handleGlobalMouseUp);
+    }
+
+    return () => {
+      document.removeEventListener('mouseup', handleGlobalMouseUp);
+      document.removeEventListener('mouseleave', handleGlobalMouseUp);
+    };
+  }, [isDragging]);
+
     if (!imageSrc || !gridData || !imageDimensions) {
         return null;
     }
@@ -341,27 +361,6 @@ function ImageGridDisplay({
         document.body.style.userSelect = '';
       }
     };
-
-    // Global mouse up handler to stop dragging even if mouse leaves the component
-    useEffect(() => {
-      const handleGlobalMouseUp = () => {
-        if (isDragging) {
-          setIsDragging(false);
-          document.body.style.cursor = '';
-          document.body.style.userSelect = '';
-        }
-      };
-
-      if (isDragging) {
-        document.addEventListener('mouseup', handleGlobalMouseUp);
-        document.addEventListener('mouseleave', handleGlobalMouseUp);
-      }
-
-      return () => {
-        document.removeEventListener('mouseup', handleGlobalMouseUp);
-        document.removeEventListener('mouseleave', handleGlobalMouseUp);
-      };
-    }, [isDragging]);
 
     const handleGridClick = (event: React.MouseEvent<HTMLDivElement>) => {
         // Stopp event-propagering for å unngå at parent onClick fjerner koordinater

@@ -29,7 +29,8 @@ export const gridMapSchema = z.object({
     panOffset: z.object({
       x: z.number(),
       y: z.number()
-    })
+    }),
+    rotation: z.number().optional()
   })).optional(),
   // Add missing fields from Prisma schema
   imageFile: z.object({

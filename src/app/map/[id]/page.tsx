@@ -37,6 +37,7 @@ type GridMap = {
   };
   shared: boolean;
   accessCode?: string | null;
+  requiresAccessCode?: boolean;
   showReferencePoints?: boolean;
   referenceColors?: {
     top: string;
@@ -91,7 +92,7 @@ export default function SharedMapPage({ params }: { params: Promise<{ id: string
         }
 
         // Check if access code is required
-        if (data.accessCode && !isAccessGranted) {
+        if (data.requiresAccessCode && !isAccessGranted) {
           setMapData(data);
           setShowAccessCodeModal(true);
           setIsLoading(false);
@@ -166,8 +167,13 @@ export default function SharedMapPage({ params }: { params: Promise<{ id: string
     setAccessCodeError('');
     
     try {
-      // Verify access code
-      if (code === mapData.accessCode) {
+      const response = await fetch(`/api/grid-maps/${resolvedParams.id}/access`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ accessCode: code }),
+      });
+
+      if (response.ok) {
         setIsAccessGranted(true);
         setShowAccessCodeModal(false);
         // Trigger re-fetch to load the full map data

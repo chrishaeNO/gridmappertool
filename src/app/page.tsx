@@ -197,7 +197,7 @@ function HomeContent() {
         setSplitRows(mapData.splitRows || 1);
         setSliceNames(sliceNamesArray);
         setShowCenterCoords(mapData.showCenterCoords || false);
-        setShowScaleBar(mapData.showScaleBar || true);
+        setShowScaleBar(mapData.showScaleBar ?? true);
         setImageZoom(mapData.imageZoom || 1);
         setImageRotation(mapData.imageRotation || 0);
         setPanOffset(parsedPanOffset || { x: 0, y: 0 });
@@ -460,10 +460,10 @@ function HomeContent() {
     }
   };
 
-  const saveMap = async () => {
+  const saveMap = async (): Promise<boolean> => {
     if (!user) {
       setShowLoginModal(true);
-      return;
+      return false;
     }
 
     if (!imageSrc) {
@@ -472,7 +472,7 @@ function HomeContent() {
         title: 'No Image',
         description: 'Please upload an image before saving.',
       });
-      return;
+      return false;
     }
 
     // Check map limit for new maps (not when updating existing ones)
@@ -488,7 +488,7 @@ function HomeContent() {
               title: 'Map Limit Reached',
               description: 'You can only create up to 10 maps. Please delete some maps to create new ones.',
             });
-            return;
+            return false;
           }
         }
       } catch (error) {
@@ -503,7 +503,7 @@ function HomeContent() {
         title: 'Image Loading',
         description: 'Please wait for the image to finish loading before saving.',
       });
-      return;
+      return false;
     }
 
     console.log('Saving map with imageDimensions:', imageDimensions);
@@ -612,6 +612,7 @@ function HomeContent() {
       }
       
       setIsMapSaved(true);
+      return true;
     } catch (error) {
       console.error('Error saving map:', error);
       toast({
@@ -619,6 +620,7 @@ function HomeContent() {
         title: 'Save Failed',
         description: 'Failed to save your map. Please try again.',
       });
+      return false;
     }
   };
 
@@ -630,8 +632,8 @@ function HomeContent() {
 
     if (!isMapSaved) {
       // Save first, then share
-      saveMap().then(() => {
-        setShowShareModal(true);
+      saveMap().then((saved) => {
+        if (saved) setShowShareModal(true);
       });
     } else {
       setShowShareModal(true);

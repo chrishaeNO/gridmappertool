@@ -1,6 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { getUserFromRequest } from '@/lib/auth';
+import { gridMapSchema } from '@/lib/validation';
+import { z } from 'zod';
+
+const gridMapUpdateSchema = gridMapSchema.extend({
+  accessCode: z.string().nullable().optional(),
+}).partial();
 
 export async function GET(
   request: NextRequest,
@@ -28,7 +34,26 @@ export async function GET(
       );
     }
 
-    return NextResponse.json(gridMap);
+    const accessCookie = request.cookies.get(`grid-map-access-${id}`)?.value;
+    const hasAccess = Boolean(accessCookie && gridMap.accessCode === accessCookie);
+    const isOwner = Boolean(user && gridMap.userId === user.id);
+    if (!isOwner && gridMap.accessCode && !hasAccess) {
+      return NextResponse.json({
+        ...gridMap,
+        accessCode: null,
+        requiresAccessCode: true,
+      });
+    }
+
+    return NextResponse.json(
+      isOwner
+        ? gridMap
+        : {
+            ...gridMap,
+            accessCode: null,
+            requiresAccessCode: false,
+          }
+    );
   } catch (error) {
     console.error('Error fetching grid map:', error);
     return NextResponse.json(
@@ -53,7 +78,13 @@ export async function PUT(
     }
 
     const mapData = await request.json();
-    console.log('Updating map - received keys:', Object.keys(mapData));
+    const validationResult = gridMapUpdateSchema.safeParse(mapData);
+    if (!validationResult.success) {
+      return NextResponse.json(
+        { error: 'Invalid input data', details: validationResult.error.errors },
+        { status: 400 }
+      );
+    }
 
     // Check if user owns the map
     const existingMap = await prisma.gridMap.findUnique({
@@ -67,39 +98,7 @@ export async function PUT(
       );
     }
 
-    // Allow shared and accessCode to be updated by the owner
-    console.log('Map data keys:', Object.keys(mapData));
-    
-    // Serialize JSON fields if they are objects
-    const processedData = { ...mapData };
-    
-    // Ensure referenceColors is a JSON string
-    if (processedData.referenceColors && typeof processedData.referenceColors === 'object') {
-      processedData.referenceColors = JSON.stringify(processedData.referenceColors);
-    }
-    
-    // Ensure other JSON fields are strings
-    if (processedData.sliceNames && typeof processedData.sliceNames === 'object') {
-      processedData.sliceNames = JSON.stringify(processedData.sliceNames);
-    }
-    
-    if (processedData.panOffset && typeof processedData.panOffset === 'object') {
-      processedData.panOffset = JSON.stringify(processedData.panOffset);
-    }
-    
-    if (processedData.gridOffset && typeof processedData.gridOffset === 'object') {
-      processedData.gridOffset = JSON.stringify(processedData.gridOffset);
-    }
-    
-    if (processedData.imageDimensions && typeof processedData.imageDimensions === 'object') {
-      processedData.imageDimensions = JSON.stringify(processedData.imageDimensions);
-    }
-    
-    if (processedData.sliceImageSettings && typeof processedData.sliceImageSettings === 'object') {
-      processedData.sliceImageSettings = JSON.stringify(processedData.sliceImageSettings);
-    }
-    
-    console.log('Processed data for Prisma update:', processedData);
+    const processedData = { ...validationResult.data };
 
     const updatedMap = await prisma.gridMap.update({
       where: { id },
@@ -108,10 +107,9 @@ export async function PUT(
 
     return NextResponse.json(updatedMap);
   } catch (error) {
-    console.error('Error updating grid map:', error);
-    console.error('Error details:', error);
+    console.error('Error updating grid map:', error instanceof Error ? error.message : error);
     return NextResponse.json(
-      { error: 'Internal server error', details: error instanceof Error ? error.message : 'Unknown error' },
+      { error: 'Internal server error' },
       { status: 500 }
     );
   }
