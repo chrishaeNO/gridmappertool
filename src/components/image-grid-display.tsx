@@ -479,7 +479,11 @@ function ImageGridDisplay({
             !isReadOnly && isSplit ? "cursor-pointer" : "cursor-default",
             !isReadOnly && isSplit && isSelected ? "border-2 border-ring" : "border"
           )}
-          style={{ width: sliceWidth + (2 * labelSize), height: sliceHeight + (2 * labelSize) }}
+          style={{
+            width: sliceWidth + (2 * labelSize),
+            height: sliceHeight + (2 * labelSize),
+            backgroundColor,
+          }}
           onClick={onClick}
           onDoubleClick={onStartEditing}
         >
@@ -678,7 +682,7 @@ function ImageGridDisplay({
                         ref={inputRef}
                         type="text"
                         defaultValue={sliceName}
-                        className="bg-background/80 text-foreground text-center p-2 rounded-md outline-none ring-2 ring-ring"
+                        className="text-foreground text-center p-2 rounded-md outline-none ring-2 ring-ring"
                         style={{
                           fontSize: Math.min(sliceWidth, sliceHeight) / 10,
                           width: '80%',
@@ -692,10 +696,11 @@ function ImageGridDisplay({
                       />
                     ) : (
                       <div
-                        className="bg-black/50 text-white p-2 rounded-md text-lg font-bold pointer-events-none"
+                        className="p-2 rounded-md text-lg font-bold pointer-events-none"
                         style={{
                           fontSize: Math.min(sliceWidth, sliceHeight) / 8,
                           color: labelColor,
+                          backgroundColor,
                           textShadow: '0 0 8px black'
                         }}
                       >
