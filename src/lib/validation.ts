@@ -15,11 +15,12 @@ export const gridMapSchema = z.object({
     y: z.number()
   }),
   imageZoom: z.number().min(0.1).max(10),
+  imageRotation: z.number().min(-360).max(360).optional(),
   showReferencePoints: z.boolean(),
   gridColor: z.string().regex(/^#[0-9A-F]{6}$/i),
   labelColor: z.string().regex(/^#[0-9A-F]{6}$/i),
   referenceColors: z.record(z.string()),
-  sliceNames: z.record(z.string()).optional(),
+  sliceNames: z.union([z.record(z.string()), z.array(z.string())]).optional(),
   imageDimensions: z.object({
     width: z.number().positive(),
     height: z.number().positive()

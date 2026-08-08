@@ -52,6 +52,11 @@ export const passwordResetRateLimit = rateLimit({
   windowMs: 60 * 60 * 1000 // 1 hour
 });
 
+export const mapAccessRateLimit = rateLimit({
+  maxRequests: 10,
+  windowMs: 15 * 60 * 1000
+});
+
 // Cleanup old entries periodically
 setInterval(() => {
   const now = Date.now();
