@@ -12,7 +12,7 @@ export type ImageDimensions = {
 type ImageGridDisplayProps = {
   imageSrc: string;
   imageDimensions: ImageDimensions;
-  imageRef: React.RefObject<HTMLImageElement>;
+  imageRef: React.RefObject<HTMLImageElement | null>;
   onImageLoad: (dimensions: ImageDimensions) => void;
   cellSize: number;
   unit: "px" | "mm";
@@ -26,7 +26,7 @@ type ImageGridDisplayProps = {
   labelColor: string;
   backgroundColor: string;
   gridThickness: number;
-  containerRef: React.RefObject<HTMLDivElement>;
+  containerRef: React.RefObject<HTMLDivElement | null>;
   gridIndex: { row: number; col: number };
   totalGrids: { rows: number; cols: number };
   showCenterCoords: boolean;

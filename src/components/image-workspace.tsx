@@ -22,7 +22,7 @@ export type ImageDimensions = {
 
 type ImageWorkspaceProps = {
   imageSrc: string | null;
-  imageRef: React.RefObject<HTMLImageElement>;
+  imageRef: React.RefObject<HTMLImageElement | null>;
   imageDimensions: ImageDimensions | null;
   onImageLoad: (dimensions: ImageDimensions) => void;
   onImageUpload?: (file: File) => void;
