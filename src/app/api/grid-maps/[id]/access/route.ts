@@ -1,11 +1,21 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
+import { generateMapAccessToken } from '@/lib/map-access';
+import { mapAccessRateLimit } from '@/lib/rate-limit';
 
 export async function POST(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    const rateLimitResult = mapAccessRateLimit(request);
+    if (!rateLimitResult.success) {
+      return NextResponse.json(
+        { error: 'Too many access-code attempts' },
+        { status: 429 }
+      );
+    }
+
     const { id } = await params;
     const body = await request.json();
     const accessCode = typeof body.accessCode === 'string' ? body.accessCode : '';
@@ -24,7 +34,7 @@ export async function POST(
     }
 
     const response = NextResponse.json({ verified: true });
-    response.cookies.set(`grid-map-access-${id}`, gridMap.accessCode, {
+    response.cookies.set(`grid-map-access-${id}`, generateMapAccessToken(id), {
       httpOnly: true,
       sameSite: 'lax',
       secure: process.env.NODE_ENV === 'production',

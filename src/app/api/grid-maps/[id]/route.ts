@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { getUserFromRequest } from '@/lib/auth';
 import { gridMapSchema } from '@/lib/validation';
+import { verifyMapAccessToken } from '@/lib/map-access';
 import { z } from 'zod';
 
 const gridMapUpdateSchema = gridMapSchema.extend({
@@ -35,12 +36,12 @@ export async function GET(
     }
 
     const accessCookie = request.cookies.get(`grid-map-access-${id}`)?.value;
-    const hasAccess = Boolean(accessCookie && gridMap.accessCode === accessCookie);
+    const hasAccess = Boolean(accessCookie && verifyMapAccessToken(accessCookie, id));
     const isOwner = Boolean(user && gridMap.userId === user.id);
     if (!isOwner && gridMap.accessCode && !hasAccess) {
       return NextResponse.json({
-        ...gridMap,
-        accessCode: null,
+        id: gridMap.id,
+        shared: true,
         requiresAccessCode: true,
       });
     }
