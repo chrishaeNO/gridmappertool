@@ -247,36 +247,75 @@ function HomeContent() {
     }
   }, [imageSrc]);
 
-  // Simple brightness detection fallback function
-  const detectImageBrightness = async (dataUrl: string): Promise<number> => {
-    return new Promise((resolve) => {
+  type ImageContrastAnalysis = {
+    brightness: 'light' | 'dark';
+    confidence: number;
+    meanLuminance: number;
+    medianLuminance: number;
+    blackContrast: number;
+    whiteContrast: number;
+  };
+
+  const analyzeImageContrast = async (dataUrl: string): Promise<ImageContrastAnalysis> => {
+    return new Promise((resolve, reject) => {
       const img = new Image();
       img.onload = () => {
         const canvas = document.createElement('canvas');
         const ctx = canvas.getContext('2d');
         if (!ctx) {
-          resolve(128); // Default to medium brightness
+          reject(new Error('Could not create image analysis canvas'));
           return;
         }
-        
-        canvas.width = img.width;
-        canvas.height = img.height;
+
+        const scale = Math.min(1, 256 / Math.max(img.naturalWidth, img.naturalHeight));
+        canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+        canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
         ctx.drawImage(img, 0, 0);
-        
-        const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-        const data = imageData.data;
-        let brightness = 0;
-        
-        for (let i = 0; i < data.length; i += 4) {
-          const r = data[i];
-          const g = data[i + 1];
-          const b = data[i + 2];
-          brightness += (r + g + b) / 3;
+
+        const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+        const luminances: number[] = [];
+        let blackContrast = 0;
+        let whiteContrast = 0;
+
+        for (let i = 0; i < pixels.length; i += 4) {
+          const alpha = pixels[i + 3] / 255;
+          if (alpha < 0.1) continue;
+
+          const channels = [pixels[i], pixels[i + 1], pixels[i + 2]].map(channel => {
+            const normalized = channel / 255;
+            return normalized <= 0.03928
+              ? normalized / 12.92
+              : ((normalized + 0.055) / 1.055) ** 2.4;
+          });
+          const luminance = 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+          luminances.push(luminance);
+          blackContrast += (luminance + 0.05) / 0.05;
+          whiteContrast += 1.05 / (luminance + 0.05);
         }
-        
-        brightness = brightness / (data.length / 4);
-        resolve(brightness);
+
+        if (luminances.length === 0) {
+          reject(new Error('Image contains no visible pixels'));
+          return;
+        }
+
+        luminances.sort((a, b) => a - b);
+        const meanLuminance = luminances.reduce((sum, value) => sum + value, 0) / luminances.length;
+        const medianLuminance = luminances[Math.floor(luminances.length / 2)];
+        const averageBlackContrast = blackContrast / luminances.length;
+        const averageWhiteContrast = whiteContrast / luminances.length;
+        const contrastDifference = Math.abs(averageBlackContrast - averageWhiteContrast);
+        const confidence = Math.min(1, contrastDifference / Math.max(averageBlackContrast, averageWhiteContrast));
+
+        resolve({
+          brightness: averageBlackContrast >= averageWhiteContrast ? 'light' : 'dark',
+          confidence,
+          meanLuminance,
+          medianLuminance,
+          blackContrast: averageBlackContrast,
+          whiteContrast: averageWhiteContrast,
+        });
       };
+      img.onerror = () => reject(new Error('Could not load image for analysis'));
       img.src = dataUrl;
     });
   };
@@ -308,60 +347,35 @@ function HomeContent() {
         description: 'Automatically adjusting colors for best contrast.',
       });
       try {
-        const analysis = await analyzeImageBrightness({ photoDataUri: dataUrl });
-        if (analysis?.brightness === 'dark') {
-          setGridColor('#FFFFFF');
-          setLabelColor('#FFFFFF');
-          toast({
-            title: 'Color Contrast Set',
-            description: 'Grid colors adjusted for dark image.',
-          });
-        } else if (analysis?.brightness === 'light') {
-          setGridColor('#000000');
-          setLabelColor('#000000');
-          toast({
-            title: 'Color Contrast Set',
-            description: 'Grid colors adjusted for light image.',
-          });
-        } else {
-          // Fallback: Use simple brightness detection
-          const brightness = await detectImageBrightness(dataUrl);
-          if (brightness < 128) {
-            setGridColor('#FFFFFF');
-            setLabelColor('#FFFFFF');
-          } else {
-            setGridColor('#000000');
-            setLabelColor('#000000');
-          }
-          toast({
-            title: 'Color Contrast Set',
-            description: 'Grid colors automatically adjusted.',
-          });
-        }
+        const localAnalysis = await analyzeImageContrast(dataUrl);
+        const aiAnalysis = await analyzeImageBrightness({ photoDataUri: dataUrl });
+        const useLightOverlay = localAnalysis.brightness === 'dark' ||
+          (localAnalysis.confidence < 0.12 && aiAnalysis?.brightness === 'dark');
+        const overlayColor = useLightOverlay ? '#FFFFFF' : '#000000';
+        setGridColor(overlayColor);
+        setLabelColor(overlayColor);
+        toast({
+          title: 'Color Contrast Set',
+          description: `Grid and labels adjusted using image luminance and contrast analysis (${Math.round(localAnalysis.confidence * 100)}% confidence).`,
+        });
       } catch (error) {
         console.error('Error analyzing image brightness:', error);
-        // Fallback: Use simple brightness detection
         try {
-          const brightness = await detectImageBrightness(dataUrl);
-          if (brightness < 128) {
-            setGridColor('#FFFFFF');
-            setLabelColor('#FFFFFF');
-          } else {
-            setGridColor('#000000');
-            setLabelColor('#000000');
-          }
+          const fallbackAnalysis = await analyzeImageContrast(dataUrl);
+          const overlayColor = fallbackAnalysis.brightness === 'dark' ? '#FFFFFF' : '#000000';
+          setGridColor(overlayColor);
+          setLabelColor(overlayColor);
           toast({
             title: 'Color Contrast Set',
-            description: 'Grid colors automatically adjusted.',
+            description: 'Grid and labels adjusted using local image contrast analysis.',
           });
         } catch (fallbackError) {
-          // Final fallback to default colors
           setGridColor('#000000');
           setLabelColor('#000000');
           toast({
             variant: 'destructive',
             title: 'Using Default Colors',
-            description: 'Could not analyze image brightness.',
+            description: 'Could not analyze image contrast.',
           });
         }
       }
