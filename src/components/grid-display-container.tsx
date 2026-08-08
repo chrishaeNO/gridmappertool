@@ -7,7 +7,7 @@ import type { Dispatch, SetStateAction } from 'react';
 type GridDisplayContainerProps = {
     imageSrc: string | null;
     imageDimensions: ImageDimensions | null;
-    imageRef: React.RefObject<HTMLImageElement>;
+    imageRef: React.RefObject<HTMLImageElement | null>;
     onImageLoad: (dimensions: ImageDimensions) => void;
     cellSize: number;
     unit: 'px' | 'mm';
@@ -21,7 +21,7 @@ type GridDisplayContainerProps = {
     gridThickness: number;
     splitCols: number;
     splitRows: number;
-    containerRef: React.RefObject<HTMLDivElement>;
+    containerRef: React.RefObject<HTMLDivElement | null>;
     showCenterCoords: boolean;
     onGridCropChange: (isCropped: boolean) => void;
     sliceNames: string[];

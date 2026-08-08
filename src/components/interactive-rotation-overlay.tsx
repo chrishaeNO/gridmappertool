@@ -7,7 +7,7 @@ interface InteractiveRotationOverlayProps {
   isActive: boolean;
   currentRotation: number;
   onRotationChange: (angle: number) => void;
-  containerRef: React.RefObject<HTMLDivElement>;
+  containerRef: React.RefObject<HTMLDivElement | null>;
 }
 
 export default function InteractiveRotationOverlay({

@@ -8,8 +8,8 @@
  * - AnalyzeImageBrightnessOutput - The return type for the function.
  */
 
-import {ai} from '@/ai/genkit';
-import {z} from 'genkit';
+import {GoogleGenAI} from '@google/genai';
+import {z} from 'zod';
 
 const AnalyzeImageBrightnessInputSchema = z.object({
   photoDataUri: z
@@ -45,30 +45,44 @@ export async function analyzeImageBrightness(
   }
 }
 
-const prompt = ai.definePrompt({
-  name: 'analyzeImageBrightnessPrompt',
-  input: {schema: AnalyzeImageBrightnessInputSchema},
-  output: {schema: AnalyzeImageBrightnessOutputSchema},
-  prompt: `You are an AI assistant designed to analyze image properties.
+const analyzeImageBrightnessFlow = async (
+  input: AnalyzeImageBrightnessInput
+): Promise<AnalyzeImageBrightnessOutput> => {
+  const [, encodedImage] = input.photoDataUri.split(',', 2);
+  const mimeType = input.photoDataUri.match(/^data:([^;]+);base64,/)?.[1];
 
-  Your task is to determine if the overall brightness of the provided image is predominantly 'light' or 'dark'.
-  Consider the entire image, including its subject and background. A dark image has mostly dark colors, and a light image has mostly light colors.
-
-  Provide your reasoning for the decision.
-
-  Image: {{media url=photoDataUri}}
-
-  Ensure your output is valid JSON.`,
-});
-
-const analyzeImageBrightnessFlow = ai.defineFlow(
-  {
-    name: 'analyzeImageBrightnessFlow',
-    inputSchema: AnalyzeImageBrightnessInputSchema,
-    outputSchema: AnalyzeImageBrightnessOutputSchema,
-  },
-  async input => {
-    const {output} = await prompt(input);
-    return output!;
+  if (!encodedImage || !mimeType) {
+    throw new Error('Invalid image data URI');
   }
-);
+
+  const client = new GoogleGenAI({apiKey: process.env.GOOGLE_GENAI_API_KEY});
+  const response = await client.models.generateContent({
+    model: 'gemini-2.5-flash',
+    contents: [
+      {
+        role: 'user',
+        parts: [
+          {
+            text: `Determine whether this image is predominantly light or dark.
+Consider the entire image, including its subject and background. Return only valid JSON with
+the shape {"brightness":"light"|"dark","reasoning":"..."}.`,
+          },
+          {inlineData: {data: encodedImage, mimeType}},
+        ],
+      },
+    ],
+    config: {
+      responseMimeType: 'application/json',
+    },
+  });
+
+  const parsed = AnalyzeImageBrightnessOutputSchema.safeParse(
+    JSON.parse(response.text ?? '')
+  );
+
+  if (!parsed.success) {
+    throw new Error('AI returned an invalid brightness response');
+  }
+
+  return parsed.data;
+};
