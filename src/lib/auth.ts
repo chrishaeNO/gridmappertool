@@ -9,6 +9,10 @@ function getJwtSecret(): string {
   return secret;
 }
 
+export function assertAuthConfigured(): void {
+  getJwtSecret();
+}
+
 export interface AuthUser {
   id: string;
   email: string;
