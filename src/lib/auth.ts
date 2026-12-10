@@ -3,14 +3,11 @@ import jwt from 'jsonwebtoken';
 import { NextRequest } from 'next/server';
 import { prisma } from './prisma';
 
-const JWT_SECRET = process.env.JWT_SECRET;
-
-if (!JWT_SECRET) {
-  throw new Error('JWT_SECRET environment variable is required');
+function getJwtSecret(): string {
+  const secret = process.env.JWT_SECRET;
+  if (!secret) throw new Error('JWT_SECRET environment variable is required');
+  return secret;
 }
-
-// Type assertion after validation
-const jwtSecret: string = JWT_SECRET;
 
 export interface AuthUser {
   id: string;
@@ -33,14 +30,14 @@ export function generateToken(user: AuthUser): string {
       email: user.email,
       name: user.name 
     },
-    jwtSecret,
+    getJwtSecret(),
     { expiresIn: '7d' }
   );
 }
 
 export function verifyToken(token: string): AuthUser | null {
   try {
-    const decoded = jwt.verify(token, jwtSecret) as any;
+    const decoded = jwt.verify(token, getJwtSecret()) as any;
     return {
       id: decoded.userId,
       email: decoded.email,

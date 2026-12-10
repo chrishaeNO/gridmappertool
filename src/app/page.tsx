@@ -1,6 +1,6 @@
 'use client';
 
-import { Suspense, useCallback, useEffect, useRef, useState, type SetStateAction } from 'react';
+import { Suspense, useCallback, useEffect, useEffectEvent, useRef, useState, type SetStateAction } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import JSZip from 'jszip';
 import { saveAs } from 'file-saver';
@@ -298,14 +298,22 @@ function HomeContent() {
     if (action === 'share') void handleShare(); else void saveMap();
   }, [user, handleShare, saveMap, isLoadingMap, isImporting]);
 
+  const saveFromShortcut = useEffectEvent(saveMap);
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') { event.preventDefault(); void saveMap(); }
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+        event.preventDefault();
+        const active = document.activeElement;
+        if (active instanceof HTMLInputElement && active.type === 'number') {
+          active.blur();
+          window.setTimeout(() => void saveFromShortcut(), 0);
+        } else void saveFromShortcut();
+      }
       if (event.key === 'Escape') setIsRotationMode(false);
     };
     window.addEventListener('keydown', keydown);
     return () => window.removeEventListener('keydown', keydown);
-  }, [saveMap]);
+  }, []);
 
   const toggleShare = async (shared: boolean, code?: string | null) => {
     const id = mapIdRef.current;

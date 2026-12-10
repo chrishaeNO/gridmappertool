@@ -100,6 +100,16 @@ async function readyToImport(page) {
   assert.match(state.saved.mapSource.attribution, /OpenStreetMap/);
   assert.equal(state.saved.mapSource.locationName, 'Frognerparken');
   assert.ok(state.saved.mapSource.bounds.north > state.saved.mapSource.bounds.south);
+  const untouchedBottomPixels = await page.evaluate(async src => {
+    const image = new Image(); image.src = src; await image.decode();
+    const canvas = document.createElement('canvas'); canvas.width = image.naturalWidth; canvas.height = image.naturalHeight;
+    const context = canvas.getContext('2d'); context.drawImage(image, 0, 0);
+    const pixels = context.getImageData(0, canvas.height - 12, canvas.width, 12).data;
+    let count = 0;
+    for (let index = 0; index < pixels.length; index += 4) if (pixels[index] === 220 && pixels[index + 1] === 235 && pixels[index + 2] === 216) count++;
+    return count;
+  }, state.saved.imageSrc);
+  assert.ok(untouchedBottomPixels > 100, `imported crop keeps original bottom-edge pixels, found ${untouchedBottomPixels}`);
   assert.deepEqual(state.errors, []);
   if (process.env.MAP_PICKER_SCREENSHOT_DIR) await page.screenshot({ style: 'nextjs-portal { display: none !important; }', path: `${process.env.MAP_PICKER_SCREENSHOT_DIR}/gridmapper-editor.png` });
   console.log('PASS desktop: address/place results, keyboard zoom, immutable selection, exact crop dimensions, north/source metadata, save');
