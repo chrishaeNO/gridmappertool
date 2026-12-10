@@ -11,8 +11,10 @@ type MobileBottomNavProps = {
   onSave?: () => void;
   onShare?: () => void;
   onNewMap?: () => void;
+  onSignIn?: () => void;
   hasImage?: boolean;
   isEditorPage?: boolean;
+  busy?: boolean;
 };
 
 export default function MobileBottomNav({ 
@@ -20,8 +22,10 @@ export default function MobileBottomNav({
   onSave, 
   onShare, 
   onNewMap, 
+  onSignIn,
   hasImage = false,
-  isEditorPage = false 
+  isEditorPage = false,
+  busy = false,
 }: MobileBottomNavProps) {
   const { user } = useAuth();
 
@@ -37,7 +41,7 @@ export default function MobileBottomNav({
             className="flex flex-col items-center gap-1 h-auto py-2 px-3 touch-manipulation"
           >
             <PanelLeft className="h-5 w-5" />
-            <span className="text-xs">Controls</span>
+            <span className="text-xs">Tilpass</span>
           </Button>
         )}
 
@@ -47,14 +51,14 @@ export default function MobileBottomNav({
             variant="ghost"
             size="sm"
             onClick={onSave}
-            disabled={!hasImage}
+            disabled={!hasImage || busy}
             className={cn(
               "flex flex-col items-center gap-1 h-auto py-2 px-3 touch-manipulation",
               !hasImage && "opacity-50"
             )}
           >
             <Save className="h-5 w-5" />
-            <span className="text-xs">Save</span>
+            <span className="text-xs">Lagre</span>
           </Button>
         )}
 
@@ -67,7 +71,7 @@ export default function MobileBottomNav({
             className="flex flex-col items-center gap-1 h-auto py-2 px-3 touch-manipulation"
           >
             <Plus className="h-5 w-5" />
-            <span className="text-xs">New</span>
+            <span className="text-xs">Nytt kart</span>
           </Button>
         )}
 
@@ -77,19 +81,27 @@ export default function MobileBottomNav({
             variant="ghost"
             size="sm"
             onClick={onShare}
-            disabled={!hasImage}
+            disabled={!hasImage || busy}
             className={cn(
               "flex flex-col items-center gap-1 h-auto py-2 px-3 touch-manipulation",
               !hasImage && "opacity-50"
             )}
           >
             <Share2 className="h-5 w-5" />
-            <span className="text-xs">Share</span>
+            <span className="text-xs">Del kart</span>
           </Button>
         )}
 
         {/* User Profile */}
-        <Button
+        {!user && onSignIn ? <Button
+          variant="ghost"
+          size="sm"
+          onClick={onSignIn}
+          className="flex flex-col items-center gap-1 h-auto py-2 px-3 touch-manipulation"
+        >
+          <User className="h-5 w-5" />
+          <span className="text-xs">Logg inn</span>
+        </Button> : <Button
           variant="ghost"
           size="sm"
           asChild
@@ -98,15 +110,15 @@ export default function MobileBottomNav({
           {user ? (
             <Link href="/dashboard">
               <User className="h-5 w-5" />
-              <span className="text-xs">Profile</span>
+              <span className="text-xs">Mine kart</span>
             </Link>
           ) : (
             <Link href="/login">
               <User className="h-5 w-5" />
-              <span className="text-xs">Login</span>
+              <span className="text-xs">Logg inn</span>
             </Link>
           )}
-        </Button>
+        </Button>}
       </div>
     </div>
   );

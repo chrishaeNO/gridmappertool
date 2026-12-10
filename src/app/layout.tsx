@@ -10,7 +10,7 @@ import { GoogleAuthProvider } from "@/contexts/google-auth-context";
 
 export const metadata: Metadata = {
   title: "GridMapper",
-  description: "Precisely grid uploaded images for coordinate referencing.",
+  description: "Lag tydelige gridkart for festivaler, konserter og operativt sikkerhetsarbeid.",
 };
 
 export default function RootLayout({
@@ -19,7 +19,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" suppressHydrationWarning>
+    <html lang="nb" suppressHydrationWarning>
       <head>
         <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes" />
         <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -33,7 +33,7 @@ export default function RootLayout({
           rel="stylesheet"
         />
       </head>
-      <body className={cn("font-body antialiased", "dark")}>
+      <body className={cn("font-body antialiased")}>
         <AuthProvider>
           <MicrosoftAuthProvider>
             <GoogleAuthProvider>

@@ -1,34 +1,13 @@
 'use client';
 
-import React, {useRef, useEffect, useState} from 'react';
-import { useDragDrop } from '@/hooks/use-drag-drop';
-import { useToast } from '@/hooks/use-toast';
-import { formatFileSize } from '@/utils/image-compression';
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card';
-import { Checkbox } from '@/components/ui/checkbox';
-import {
-  Accordion,
-  AccordionContent,
-  AccordionItem,
-  AccordionTrigger,
-} from '@/components/ui/accordion';
-import {Button} from '@/components/ui/button';
-import {Input} from '@/components/ui/input';
-import {Label} from '@/components/ui/label';
-import {RadioGroup, RadioGroupItem} from '@/components/ui/radio-group';
-import {Separator} from '@/components/ui/separator';
-import { Alert, AlertDescription } from '@/components/ui/alert';
-import {UploadCloud, Palette, Grid, Eye, AlertTriangle, CheckCircle2, FileText, Map, Loader2, RotateCcw, RotateCw, Compass, Target, Navigation } from 'lucide-react';
-import { Switch } from "@/components/ui/switch";
-import type {Dispatch, SetStateAction} from 'react';
-import { cn } from "@/lib/utils";
-import SliceImageControls from './slice-image-controls';
+import { useEffect, useId, useRef, useState, type Dispatch, type SetStateAction, type ReactNode } from 'react';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Slider } from '@/components/ui/slider';
+import { Switch } from '@/components/ui/switch';
+import { Compass, Grid2X2, MapPin, Maximize2, RotateCcw, RotateCw, Scissors, Upload, Undo2 } from 'lucide-react';
+import { getCellSizePx, getGridSplitLimits, getSliceRect, normalizeRotation } from '@/lib/map-geometry';
 
 type ControlPanelProps = {
   onImageUpload: (file: File) => void;
@@ -40,6 +19,7 @@ type ControlPanelProps = {
   unit: 'px' | 'mm';
   setUnit: Dispatch<SetStateAction<'px' | 'mm'>>;
   dpi: number;
+  gridOffset?: { x: number; y: number };
   setDpi: Dispatch<SetStateAction<number>>;
   hasImage: boolean;
   gridColor: string;
@@ -103,6 +83,12 @@ type ControlPanelProps = {
   onSliceImageSettingsChange?: (sliceIndex: number, settings: { zoom?: number; panOffset?: { x: number; y: number }; rotation?: number }) => void;
   onResetSliceSettings?: (sliceIndex: number) => void;
   onResetAllSliceSettings?: () => void;
+  onChooseMap?: () => void;
+  onImageZoomChange?: (zoom: number) => void;
+  onPanOffsetChange?: (offset: { x: number; y: number }) => void;
+  onInteractiveRotation?: (angle: number) => void;
+  northOffset?: number;
+  onNorthOffsetChange?: (angle: number) => void;
   imageRotation?: number;
   onRotateImage?: (direction: 'left' | 'right') => void;
   onSetNorthUp?: () => void;
@@ -110,864 +96,110 @@ type ControlPanelProps = {
   onToggleRotationMode?: () => void;
 };
 
-export default function ControlPanel({
-  onImageUpload,
-  imageSrc,
-  imageFile,
-  imageDimensions,
-  cellSize,
-  setCellSize,
-  unit,
-  setUnit,
-  dpi,
-  setDpi,
-  hasImage,
-  gridColor,
-  setGridColor,
-  labelColor,
-  setLabelColor,
-  backgroundColor,
-  setBackgroundColor,
-  gridThickness,
-  setGridThickness,
-  splitCols,
-  setSplitCols,
-  splitRows,
-  setSplitRows,
-  sliceNames,
-  setSliceNames,
-  showCenterCoords,
-  setShowCenterCoords,
-  showScaleBar,
-  setShowScaleBar,
-  isGridCropped,
-  selectedSliceIndex,
-  setSelectedSliceIndex,
-  mapName,
-  setMapName,
-  showReferencePoints,
-  onToggleReferencePoints,
-  referenceColors,
-  setReferenceColors,
-  compassLetters = { north: false, south: false, east: false, west: false },
-  onCompassLettersChange,
-  sliceImageSettings,
-  globalImageZoom = 1,
-  globalPanOffset = { x: 0, y: 0 },
-  onSliceImageSettingsChange,
-  onResetSliceSettings,
-  onResetAllSliceSettings,
-  imageRotation = 0,
-  onRotateImage,
-  onSetNorthUp,
-  isRotationMode = false,
-  onToggleRotationMode,
-}: ControlPanelProps) {
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const { toast } = useToast();
-
-  const [isCompressing, setIsCompressing] = useState(false);
-  const [openSections, setOpenSections] = useState<string[]>(() => {
-    // Image upload accordion open by default, others closed
-    return hasImage ? [] : ['image-upload'];
-  });
-
-  // Auto-close image upload accordion when image is loaded (only once)
-  const [hasAutoClosedUpload, setHasAutoClosedUpload] = useState(false);
-  
-  useEffect(() => {
-    if (hasImage && openSections.includes('image-upload') && !hasAutoClosedUpload) {
-      setOpenSections(prev => prev.filter(section => section !== 'image-upload'));
-      setHasAutoClosedUpload(true);
-    } else if (!hasImage && !openSections.includes('image-upload')) {
-      setOpenSections(prev => [...prev, 'image-upload']);
-      setHasAutoClosedUpload(false);
-    }
-  }, [hasImage, openSections, hasAutoClosedUpload]);
-
-  const { isDragOver, dragProps, processFile } = useDragDrop({
-    onFileUpload: onImageUpload,
-    acceptedTypes: ['image/*', 'application/pdf'],
-    maxFileSize: 8 * 1024 * 1024, // 8MB limit
-    onCompressionStart: () => {
-      toast({
-        title: 'Compressing Image',
-        description: 'Large image detected. Compressing to optimize size...',
-      });
-    },
-    onCompressionComplete: (result) => {
-      if (result.wasCompressed) {
-        const savedSpace = ((1 - result.compressionRatio) * 100).toFixed(1);
-        toast({
-          title: 'Image Compressed Successfully',
-          description: `File size reduced from ${formatFileSize(result.originalSize)} to ${formatFileSize(result.compressedSize)} (${savedSpace}% smaller)`,
-        });
-      }
-    },
-    onError: (error) => {
-      toast({
-        variant: 'destructive',
-        title: 'Upload Error',
-        description: error,
-      });
-    }
-  });
-
-  const handleUploadClick = () => {
-    fileInputRef.current?.click();
+function NumberField({ label, value, min, max, step = 1, onChange }: { label: string; value: number; min: number; max: number; step?: number; onChange: (value: number) => void }) {
+  const id = useId();
+  const [draft, setDraft] = useState(String(Number(value.toFixed(3))));
+  useEffect(() => setDraft(String(Number(value.toFixed(3)))), [value]);
+  const commit = () => {
+    const parsed = Number(draft);
+    if (draft.trim() && Number.isFinite(parsed)) {
+      const next = Math.max(min, Math.min(max, step === 1 ? Math.round(parsed) : parsed));
+      onChange(next); setDraft(String(next));
+    } else setDraft(String(value));
   };
+  return <div className="space-y-1.5"><Label htmlFor={id} className="text-xs text-muted-foreground">{label}</Label><Input id={id} type="number" min={min} max={max} step={step} value={draft} onChange={event => setDraft(event.target.value)} onBlur={commit} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur(); } }} className="h-9 bg-background" /></div>;
+}
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files && e.target.files[0]) {
-      processFile(e.target.files[0]);
-    }
+function Section({ number, title, icon, children }: { number: string; title: string; icon: ReactNode; children: ReactNode }) {
+  return <section className="space-y-4 border-b px-5 py-5"><h2 className="flex items-center gap-2 text-sm font-semibold"><span className="grid h-6 w-6 place-items-center rounded-md bg-primary/10 text-xs text-primary">{number}</span>{title}<span className="ml-auto text-muted-foreground">{icon}</span></h2>{children}</section>;
+}
+
+function Toggle({ label, checked, onChange }: { label: string; checked: boolean; onChange: (value: boolean) => void }) {
+  const id = useId();
+  return <div className="flex items-center justify-between gap-3"><Label htmlFor={id} className="text-sm font-normal">{label}</Label><Switch id={id} checked={checked} onCheckedChange={onChange} /></div>;
+}
+
+export default function ControlPanel(props: ControlPanelProps) {
+  const {
+    onImageUpload, imageFile, imageDimensions, hasImage, cellSize, setCellSize, unit, setUnit, dpi, setDpi,
+    gridColor, setGridColor, labelColor, setLabelColor, backgroundColor, setBackgroundColor, gridThickness, setGridThickness,
+    splitCols, setSplitCols, splitRows, setSplitRows, sliceNames, setSliceNames, showCenterCoords, setShowCenterCoords,
+    showScaleBar, setShowScaleBar, selectedSliceIndex, setSelectedSliceIndex, mapName, setMapName,
+    showReferencePoints = false, onToggleReferencePoints, referenceColors, setReferenceColors,
+    compassLetters, onCompassLettersChange, sliceImageSettings, globalImageZoom = 1, globalPanOffset = { x: 0, y: 0 },
+    onSliceImageSettingsChange, onResetSliceSettings, onResetAllSliceSettings,
+    imageRotation = 0, onRotateImage, onSetNorthUp, isRotationMode, onToggleRotationMode,
+    onChooseMap, onImageZoomChange, onPanOffsetChange, onInteractiveRotation, northOffset = 0, onNorthOffsetChange, gridOffset = { x: 0, y: 0 },
+  } = props;
+  const fileInput = useRef<HTMLInputElement>(null);
+  const nameId = useId(); const scopeId = useId(); const sliceNameId = useId(); const zoomId = useId(); const densityId = useId();
+  const total = splitCols * splitRows;
+  const slice = selectedSliceIndex === null ? undefined : sliceImageSettings?.[selectedSliceIndex];
+  const zoom = slice?.zoom ?? globalImageZoom;
+  const pan = slice?.panOffset ?? globalPanOffset;
+  const rotation = slice?.rotation ?? imageRotation;
+  const cellPx = getCellSizePx(cellSize, unit, dpi);
+  let limits = { cols: 24, rows: 24 };
+  let gridError: string | null = null;
+  try { if (imageDimensions) limits = getGridSplitLimits(imageDimensions, cellPx, gridOffset); }
+  catch (error) { limits = { cols: 1, rows: 1 }; gridError = error instanceof Error ? error.message : 'Kontroller rutestørrelsen.'; }
+  const cols = limits.cols;
+  const validSplit = !gridError && splitCols <= limits.cols && splitRows <= limits.rows;
+  const changeZoom = (value: number) => selectedSliceIndex === null ? onImageZoomChange?.(value) : onSliceImageSettingsChange?.(selectedSliceIndex, { zoom: value });
+  const changePan = (value: { x: number; y: number }) => selectedSliceIndex === null ? onPanOffsetChange?.(value) : onSliceImageSettingsChange?.(selectedSliceIndex, { panOffset: value });
+  const referenceControls = (
+    <div className="space-y-3 rounded-lg border bg-muted/20 p-3">
+      <Toggle label="Fargede referansekanter" checked={showReferencePoints} onChange={value => onToggleReferencePoints?.(value)} />
+      {showReferencePoints && referenceColors && <>
+        <div className="grid grid-cols-2 gap-3">{(['top', 'right', 'bottom', 'left'] as const).map((side, index) => <label key={side} className="text-xs text-muted-foreground">{['Øvre side', 'Høyre side', 'Nedre side', 'Venstre side'][index]}<input aria-label={`Referansefarge ${side}`} className="mt-1 h-8 w-full cursor-pointer rounded border bg-background p-0.5" type="color" value={referenceColors[side]} onChange={event => setReferenceColors?.(previous => ({ ...previous, [side]: event.target.value }))} /></label>)}</div>
+        <Button type="button" size="sm" variant="outline" className="h-8 w-full text-xs" onClick={() => setReferenceColors?.({ top: '#ffffff', right: '#ff0000', bottom: '#000000', left: '#01b050' })}>Bruk standardfarger</Button>
+      </>}
+      <p className="text-xs leading-relaxed text-muted-foreground">Fargene følger sidene på gridkartet. Nordpilen har et eget felt under kartet.</p>
+    </div>
+  );
+  const fitSource = () => {
+    if (!imageDimensions || !validSplit) return;
+    const radians = rotation * Math.PI / 180;
+    const rotatedWidth = Math.abs(Math.cos(radians)) * imageDimensions.width + Math.abs(Math.sin(radians)) * imageDimensions.height;
+    const rotatedHeight = Math.abs(Math.sin(radians)) * imageDimensions.width + Math.abs(Math.cos(radians)) * imageDimensions.height;
+    const target = selectedSliceIndex === null ? { x: 0, y: 0, ...imageDimensions } : getSliceRect(imageDimensions, splitCols, splitRows, selectedSliceIndex, cellPx, gridOffset);
+    changeZoom(Math.max(.1, Math.min(10, target.width / rotatedWidth, target.height / rotatedHeight)));
+    changePan({ x: target.x + target.width / 2 - imageDimensions.width / 2, y: target.y + target.height / 2 - imageDimensions.height / 2 });
   };
-
   return (
-    <div className="h-full w-full flex flex-col">
-      <div className="p-3 md:p-4 flex flex-col h-full overflow-y-auto mobile-scroll">
-        <div className="space-y-6 flex-1">
-          {/* Image Info - Show when image is loaded, replace Controls header */}
-          {hasImage && imageDimensions && (
-            <div className="hidden md:block">
-              <div className="p-3 bg-muted/30 rounded-lg border">
-                <div className="flex items-start gap-3">
-                  {/* Small thumbnail */}
-                  <div className="flex-shrink-0">
-                    <div className="w-12 h-12 bg-muted rounded border overflow-hidden">
-                      <img 
-                        src={imageSrc || undefined} 
-                        alt="Uploaded image" 
-                        className="w-full h-full object-cover"
-                      />
-                    </div>
-                  </div>
-                  
-                  {/* Image details */}
-                  <div className="flex-1 space-y-1">
-                    <div className="text-sm font-medium truncate">
-                      {imageFile?.name || 'Uploaded Image'}
-                    </div>
-                    <div className="text-xs text-muted-foreground space-y-0.5">
-                      <div>Size: {imageFile ? formatFileSize(imageFile.size) : 'Unknown'}</div>
-                      <div>{imageDimensions.width} × {imageDimensions.height} px</div>
-                      <div>
-                        {((imageDimensions.width / dpi) * 25.4).toFixed(1)} × {((imageDimensions.height / dpi) * 25.4).toFixed(1)} mm
-                      </div>
-                      <div>DPI: {dpi}</div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-              
-              {/* Image Upload - Collapsible accordion, right under image info */}
-              <div className="mt-4">
-                <Accordion type="multiple" value={openSections} onValueChange={setOpenSections} className="w-full">
-                  <AccordionItem value="image-upload">
-                    <AccordionTrigger className="font-semibold py-2">
-                      <div className="flex items-center justify-between w-full mr-2">
-                        <div className="flex items-center">
-                          <UploadCloud className="mr-2 h-4 w-4" />
-                          Change Image
-                        </div>
-                      </div>
-                    </AccordionTrigger>
-                    <AccordionContent className="space-y-4">
-                      <Input
-                        type="file"
-                        className="hidden"
-                        ref={fileInputRef}
-                        onChange={handleFileChange}
-                        accept="image/*,application/pdf"
-                      />
-                      <div
-                        {...dragProps}
-                        className={cn(
-                          "relative border-2 border-dashed rounded-lg p-4 transition-colors",
-                          isDragOver 
-                            ? "border-primary bg-primary/5 border-solid" 
-                            : "border-muted-foreground/30 hover:border-muted-foreground/50"
-                        )}
-                      >
-                        <Button
-                          onClick={handleUploadClick}
-                          className="w-full h-11 md:h-10 touch-manipulation"
-                          variant="outline"
-                          disabled={isCompressing}
-                        >
-                          {isCompressing ? (
-                            <>
-                              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                              Compressing...
-                            </>
-                          ) : (
-                            'Change Image'
-                          )}
-                        </Button>
-                        {isDragOver && (
-                          <div className="absolute inset-0 flex items-center justify-center bg-primary/10 rounded-lg border-2 border-primary border-dashed">
-                            <div className="text-center">
-                              <UploadCloud className="mx-auto h-8 w-8 text-primary mb-2" />
-                              <p className="text-sm font-medium text-primary">Drop file here</p>
-                            </div>
-                          </div>
-                        )}
-                        <p className="text-xs text-muted-foreground mt-2 text-center">
-                          Or drag and drop an image or PDF file here<br />
-                          <span className="text-xs">Max size: 8MB (images will be compressed automatically)</span>
-                        </p>
-                      </div>
-                    </AccordionContent>
-                  </AccordionItem>
-                </Accordion>
-              </div>
-            </div>
-          )}
-
-          {/* Image Upload - Show when no image is loaded */}
-          {!hasImage && (
-            <Accordion type="multiple" value={openSections} onValueChange={setOpenSections} className="w-full">
-              <AccordionItem value="image-upload">
-                <AccordionTrigger className="font-semibold py-2">
-                  <div className="flex items-center justify-between w-full mr-2">
-                    <div className="flex items-center">
-                      <UploadCloud className="mr-2 h-4 w-4" />
-                      Upload Image
-                    </div>
-                  </div>
-                </AccordionTrigger>
-                <AccordionContent className="space-y-4">
-                  <Input
-                    type="file"
-                    className="hidden"
-                    ref={fileInputRef}
-                    onChange={handleFileChange}
-                    accept="image/*,application/pdf"
-                  />
-                  <div
-                    {...dragProps}
-                    className={cn(
-                      "relative border-2 border-dashed rounded-lg p-4 transition-colors",
-                      isDragOver 
-                        ? "border-primary bg-primary/5 border-solid" 
-                        : "border-muted-foreground/30 hover:border-muted-foreground/50"
-                    )}
-                  >
-                    <Button
-                      onClick={handleUploadClick}
-                      className="w-full h-11 md:h-10 touch-manipulation"
-                      variant="outline"
-                      disabled={isCompressing}
-                    >
-                      {isCompressing ? (
-                        <>
-                          <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                          Compressing...
-                        </>
-                      ) : (
-                        'Upload Image or PDF'
-                      )}
-                    </Button>
-                    {isDragOver && (
-                      <div className="absolute inset-0 flex items-center justify-center bg-primary/10 rounded-lg border-2 border-primary border-dashed">
-                        <div className="text-center">
-                          <UploadCloud className="mx-auto h-8 w-8 text-primary mb-2" />
-                          <p className="text-sm font-medium text-primary">Drop file here</p>
-                        </div>
-                      </div>
-                    )}
-                    <p className="text-xs text-muted-foreground mt-2 text-center">
-                      Or drag and drop an image or PDF file here<br />
-                      <span className="text-xs">Max size: 8MB (images will be compressed automatically)</span>
-                    </p>
-                  </div>
-                </AccordionContent>
-              </AccordionItem>
-            </Accordion>
-          )}
-          
-          <Separator className="hidden md:block" />
-
-
-
-          {/* Settings */}
-          {hasImage && (
-            <Accordion type="multiple" value={openSections} onValueChange={setOpenSections} className="w-full">
-              
-              {/* Grid Settings - Most important first */}
-              <AccordionItem value="grid-settings">
-                <AccordionTrigger className="font-semibold py-2">
-                  <div className="flex items-center justify-between w-full mr-2">
-                    <div className="flex items-center">
-                      <Grid className="mr-2 h-4 w-4" />
-                      Grid Settings
-                    </div>
-                    <div className="flex items-center gap-2">
-                      {(cellSize !== 5.5 || unit !== 'mm' || dpi !== 96) && (
-                        <span className="text-xs bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200 px-2 py-1 rounded">
-                          Modified
-                        </span>
-                      )}
-                      <span className="text-xs text-muted-foreground">
-                        {cellSize}{unit}
-                      </span>
-                    </div>
-                  </div>
-                </AccordionTrigger>
-                <AccordionContent className="pt-2 space-y-4">
-                  <div className="grid grid-cols-2 gap-4">
-                    <div className="space-y-2">
-                      <Label htmlFor="cell-size">Cell Size (supports decimals)</Label>
-                      <Input
-                        id="cell-size"
-                        type="number"
-                        value={cellSize}
-                        onChange={e => setCellSize(Number(e.target.value))}
-                        min="0.01"
-                        max="500"
-                        step="0.01"
-                        placeholder="e.g. 28.5"
-                        className="h-11 md:h-10 text-base md:text-sm"
-                      />
-                    </div>
-                    <div className="space-y-2">
-                      <Label>Unit</Label>
-                      <RadioGroup value={unit} onValueChange={(value) => setUnit(value as 'px' | 'mm')}>
-                        <div className="flex items-center space-x-2">
-                          <RadioGroupItem value="px" id="px" />
-                          <Label htmlFor="px">px</Label>
-                        </div>
-                        <div className="flex items-center space-x-2">
-                          <RadioGroupItem value="mm" id="mm" />
-                          <Label htmlFor="mm">mm</Label>
-                        </div>
-                      </RadioGroup>
-                    </div>
-                  </div>
-                  {unit === 'mm' && (
-                    <div className="space-y-2">
-                      <Label htmlFor="dpi">DPI</Label>
-                      <Input
-                        id="dpi"
-                        type="number"
-                        value={dpi}
-                        onChange={e => setDpi(Number(e.target.value))}
-                        min="72"
-                        max="600"
-                      />
-                    </div>
-                  )}
-                </AccordionContent>
-              </AccordionItem>
-
-              {/* Image Rotation */}
-              <AccordionItem value="image-rotation">
-                <AccordionTrigger className="font-semibold py-2">
-                  <div className="flex items-center justify-between w-full mr-2">
-                    <div className="flex items-center">
-                      <Compass className="mr-2 h-4 w-4" />
-                      Image Rotation
-                    </div>
-                    <div className="flex items-center gap-2">
-                      {isRotationMode && (
-                        <span className="text-xs bg-primary text-primary-foreground px-2 py-1 rounded">
-                          Active
-                        </span>
-                      )}
-                      {(imageRotation !== 0 || Object.values(sliceImageSettings || {}).some(s => s.rotation && s.rotation !== 0)) && (
-                        <span className="text-xs bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-200 px-2 py-1 rounded">
-                          Rotated
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                </AccordionTrigger>
-                <AccordionContent className="space-y-4">
-                  <div className="space-y-3">
-                    <div className="flex items-center justify-between">
-                      <span className="text-sm font-medium">
-                        {selectedSliceIndex !== null ? `Slice ${selectedSliceIndex + 1} rotation:` : 'Global rotation:'}
-                      </span>
-                      <span className="text-sm text-muted-foreground">
-                        {selectedSliceIndex !== null && sliceImageSettings?.[selectedSliceIndex]?.rotation !== undefined 
-                          ? sliceImageSettings[selectedSliceIndex].rotation 
-                          : imageRotation
-                        }°
-                      </span>
-                    </div>
-                    
-                    <div className="flex items-center gap-2">
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => onRotateImage?.('left')}
-                        className="flex-1"
-                      >
-                        <RotateCcw className="h-4 w-4 mr-2" />
-                        Rotate Left
-                      </Button>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => onRotateImage?.('right')}
-                        className="flex-1"
-                      >
-                        <RotateCw className="h-4 w-4 mr-2" />
-                        Rotate Right
-                      </Button>
-                    </div>
-                    
-                    <div className="flex gap-2">
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        onClick={onSetNorthUp}
-                        className="flex-1"
-                      >
-                        <Compass className="h-4 w-4 mr-2" />
-                        North Up
-                      </Button>
-                      <Button
-                        variant={isRotationMode ? "default" : "outline"}
-                        size="sm"
-                        onClick={onToggleRotationMode}
-                        className="flex-1"
-                      >
-                        <Compass className="h-4 w-4 mr-2" />
-                        {isRotationMode ? 'Exit Rotate' : 'Rotate Mode'}
-                      </Button>
-                    </div>
-                    
-                    <p className="text-xs text-muted-foreground">
-                      {isRotationMode 
-                        ? "Drag on the image to rotate it precisely. Click 'Exit Rotate' when done."
-                        : selectedSliceIndex !== null
-                          ? `Rotating Slice ${selectedSliceIndex + 1}. Click another slice or empty area to rotate globally.`
-                          : "Click a slice to rotate individually, or use buttons for global rotation."
-                      }
-                    </p>
-                  </div>
-                </AccordionContent>
-              </AccordionItem>
-
-              {/* Map Splitting */}
-              <AccordionItem value="map-splitting">
-                <AccordionTrigger className="font-semibold py-2">
-                  <div className="flex items-center justify-between w-full mr-2">
-                    <div className="flex items-center">
-                      <Grid className="mr-2 h-4 w-4" />
-                      Map Splitting
-                    </div>
-                    <div className="flex items-center gap-2">
-                      {(splitCols > 1 || splitRows > 1) && (
-                        <span className="text-xs bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200 px-2 py-1 rounded">
-                          {splitCols}×{splitRows}
-                        </span>
-                      )}
-                      <span className="text-xs text-muted-foreground">
-                        {splitCols * splitRows} slice{splitCols * splitRows !== 1 ? 's' : ''}
-                      </span>
-                    </div>
-                  </div>
-                </AccordionTrigger>
-                <AccordionContent className="pt-2">
-                  <div className="grid grid-cols-2 gap-4">
-                    <div className="space-y-2">
-                      <Label htmlFor="split-cols">Columns</Label>
-                      <Input
-                        id="split-cols"
-                        type="number"
-                        value={splitCols}
-                        onChange={e => setSplitCols(Math.max(1, parseInt(e.target.value) || 1))}
-                        min="1"
-                        max="10"
-                        className="h-11 md:h-10 text-base md:text-sm"
-                      />
-                    </div>
-                    <div className="space-y-2">
-                      <Label htmlFor="split-rows">Rows</Label>
-                      <Input
-                        id="split-rows"
-                        type="number"
-                        value={splitRows}
-                        onChange={e => setSplitRows(Math.max(1, parseInt(e.target.value) || 1))}
-                        min="1"
-                        max="10"
-                        className="h-11 md:h-10 text-base md:text-sm"
-                      />
-                    </div>
-                  </div>
-                </AccordionContent>
-              </AccordionItem>
-
-              {/* Color Settings */}
-              <AccordionItem value="color-settings">
-                <AccordionTrigger className="font-semibold py-2">
-                  <div className="flex items-center justify-between w-full mr-2">
-                    <div className="flex items-center">
-                      <Palette className="mr-2 h-4 w-4" />
-                      Color Settings
-                    </div>
-                    <div className="flex items-center gap-2">
-                      {(backgroundColor !== '#0f1729' || gridColor !== '#FFFFFF' || labelColor !== '#FFFFFF') && (
-                        <span className="text-xs bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200 px-2 py-1 rounded">
-                          Custom
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                </AccordionTrigger>
-                <AccordionContent className="pt-2">
-                  <div className="grid grid-cols-3 gap-2">
-                    <div className="space-y-2">
-                      <Label htmlFor="background-color">BG</Label>
-                      <Input
-                        id="background-color"
-                        type="color"
-                        value={backgroundColor}
-                        onChange={e => setBackgroundColor(e.target.value)}
-                        className="p-1 h-10"
-                      />
-                    </div>
-                    <div className="space-y-2">
-                      <Label htmlFor="grid-color">Grid</Label>
-                      <Input
-                        id="grid-color"
-                        type="color"
-                        value={gridColor}
-                        onChange={e => setGridColor(e.target.value)}
-                        className="p-1 h-10"
-                      />
-                    </div>
-                    <div className="space-y-2">
-                      <Label htmlFor="label-color">Labels</Label>
-                      <Input
-                        id="label-color"
-                        type="color"
-                        value={labelColor}
-                        onChange={e => setLabelColor(e.target.value)}
-                        className="p-1 h-10"
-                      />
-                    </div>
-                  </div>
-                </AccordionContent>
-              </AccordionItem>
-
-              {/* Display Settings - Less important, moved to bottom */}
-              <AccordionItem value="display-settings">
-                <AccordionTrigger className="font-semibold py-2">
-                  <div className="flex items-center justify-between w-full mr-2">
-                    <div className="flex items-center">
-                      <Eye className="mr-2 h-4 w-4" />
-                      Display
-                    </div>
-                    <div className="flex items-center gap-2">
-                      {(showCenterCoords || !showScaleBar) && (
-                        <span className="text-xs bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-200 px-2 py-1 rounded">
-                          Modified
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                </AccordionTrigger>
-                <AccordionContent className="pt-2 space-y-4">
-                  <div className="flex items-center justify-between rounded-lg border p-3">
-                    <div className="space-y-0.5">
-                      <Label htmlFor="show-center-coords">Click to Show Coordinates</Label>
-                      <p className="text-xs text-muted-foreground">
-                        Click on grid cells to display coordinates.
-                      </p>
-                    </div>
-                    <Switch
-                      id="show-center-coords"
-                      checked={showCenterCoords}
-                      onCheckedChange={setShowCenterCoords}
-                      disabled={!hasImage}
-                    />
-                  </div>
-                  <div className="flex items-center justify-between rounded-lg border p-3">
-                    <div className="space-y-0.5">
-                      <Label htmlFor="show-scale-bar">Show Scale Bar</Label>
-                      <p className="text-xs text-muted-foreground">
-                        Display a scale bar for reference.
-                      </p>
-                    </div>
-                    <Switch
-                      id="show-scale-bar"
-                      checked={showScaleBar}
-                      onCheckedChange={setShowScaleBar}
-                      disabled={!hasImage}
-                    />
-                  </div>
-                </AccordionContent>
-              </AccordionItem>
-
-              {/* Reference Points Colors - Desktop only */}
-              <AccordionItem value="reference-colors" className="hidden md:block">
-                <AccordionTrigger className="font-semibold py-2">
-                  <div className="flex items-center justify-between w-full mr-2">
-                    <div className="flex items-center">
-                      <Target className="mr-2 h-4 w-4" />
-                      Reference Line Colors
-                    </div>
-                    {showReferencePoints && (
-                      <span className="text-xs bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200 px-2 py-1 rounded">
-                        Active
-                      </span>
-                    )}
-                  </div>
-                </AccordionTrigger>
-                <AccordionContent className="space-y-4">
-                  {showReferencePoints && referenceColors && setReferenceColors ? (
-                    <div className="grid grid-cols-2 gap-4">
-                      <div className="space-y-2">
-                        <Label htmlFor="ref-top-color-desktop">Top</Label>
-                        <Input
-                          id="ref-top-color-desktop"
-                          type="color"
-                          value={referenceColors.top}
-                          onChange={e => setReferenceColors(prev => ({ ...prev, top: e.target.value }))}
-                          className="p-1 h-10"
-                        />
-                      </div>
-                      <div className="space-y-2">
-                        <Label htmlFor="ref-right-color-desktop">Right</Label>
-                        <Input
-                          id="ref-right-color-desktop"
-                          type="color"
-                          value={referenceColors.right}
-                          onChange={e => setReferenceColors(prev => ({ ...prev, right: e.target.value }))}
-                          className="p-1 h-10"
-                        />
-                      </div>
-                      <div className="space-y-2">
-                        <Label htmlFor="ref-bottom-color-desktop">Bottom</Label>
-                        <Input
-                          id="ref-bottom-color-desktop"
-                          type="color"
-                          value={referenceColors.bottom}
-                          onChange={e => setReferenceColors(prev => ({ ...prev, bottom: e.target.value }))}
-                          className="p-1 h-10"
-                        />
-                      </div>
-                      <div className="space-y-2">
-                        <Label htmlFor="ref-left-color-desktop">Left</Label>
-                        <Input
-                          id="ref-left-color-desktop"
-                          type="color"
-                          value={referenceColors.left}
-                          onChange={e => setReferenceColors(prev => ({ ...prev, left: e.target.value }))}
-                          className="p-1 h-10"
-                        />
-                      </div>
-                    </div>
-                  ) : (
-                    <p className="text-sm text-muted-foreground">
-                      Enable reference points in the header to customize colors.
-                    </p>
-                  )}
-                </AccordionContent>
-              </AccordionItem>
-
-              {/* Reference Points Section - Mobile only */}
-              <AccordionItem value="reference-points" className="md:hidden">
-                <AccordionTrigger className="font-semibold py-2">
-                  <div className="flex items-center justify-between w-full mr-2">
-                    <div className="flex items-center">
-                      <Target className="mr-2 h-4 w-4" />
-                      Reference Points
-                    </div>
-                    <div className="flex items-center gap-2">
-                      {showReferencePoints && (
-                        <span className="text-xs bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200 px-2 py-1 rounded">
-                          Active
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                </AccordionTrigger>
-                <AccordionContent className="space-y-4">
-                  {/* Toggle Reference Points */}
-                  <div className="flex items-center justify-between rounded-lg border p-3">
-                    <div className="space-y-0.5">
-                      <Label htmlFor="toggle-reference-points-mobile">Enable Reference Points</Label>
-                      <p className="text-xs text-muted-foreground">
-                        Show colored reference lines around the grid for orientation.
-                      </p>
-                    </div>
-                    <Switch
-                      id="toggle-reference-points-mobile"
-                      checked={showReferencePoints || false}
-                      onCheckedChange={onToggleReferencePoints}
-                    />
-                  </div>
-
-                  {/* Reference Points Colors - Only show when enabled */}
-                  {showReferencePoints && referenceColors && setReferenceColors && (
-                    <div className="space-y-4">
-                      <div className="grid grid-cols-2 gap-4">
-                        <div className="space-y-2">
-                          <Label htmlFor="ref-top-color-mobile">Top</Label>
-                          <Input
-                            id="ref-top-color-mobile"
-                            type="color"
-                            value={referenceColors.top}
-                            onChange={e => setReferenceColors(prev => ({ ...prev, top: e.target.value }))}
-                            className="p-1 h-10"
-                          />
-                        </div>
-                        <div className="space-y-2">
-                          <Label htmlFor="ref-right-color-mobile">Right</Label>
-                          <Input
-                            id="ref-right-color-mobile"
-                            type="color"
-                            value={referenceColors.right}
-                            onChange={e => setReferenceColors(prev => ({ ...prev, right: e.target.value }))}
-                            className="p-1 h-10"
-                          />
-                        </div>
-                        <div className="space-y-2">
-                          <Label htmlFor="ref-bottom-color-mobile">Bottom</Label>
-                          <Input
-                            id="ref-bottom-color-mobile"
-                            type="color"
-                            value={referenceColors.bottom}
-                            onChange={e => setReferenceColors(prev => ({ ...prev, bottom: e.target.value }))}
-                            className="p-1 h-10"
-                          />
-                        </div>
-                        <div className="space-y-2">
-                          <Label htmlFor="ref-left-color-mobile">Left</Label>
-                          <Input
-                            id="ref-left-color-mobile"
-                            type="color"
-                            value={referenceColors.left}
-                            onChange={e => setReferenceColors(prev => ({ ...prev, left: e.target.value }))}
-                            className="p-1 h-10"
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  )}
-                </AccordionContent>
-              </AccordionItem>
-
-              {/* Compass Letters Section */}
-              <AccordionItem value="compass-letters">
-                <AccordionTrigger className="font-semibold py-2">
-                  <div className="flex items-center justify-between w-full mr-2">
-                    <div className="flex items-center">
-                      <Navigation className="mr-2 h-4 w-4" />
-                      Compass Letters (N, S, E, W)
-                    </div>
-                    {(compassLetters.north || compassLetters.south || compassLetters.east || compassLetters.west) && (
-                      <span className="text-xs bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200 px-2 py-1 rounded">
-                        Active
-                      </span>
-                    )}
-                  </div>
-                </AccordionTrigger>
-                <AccordionContent className="space-y-4">
-                  <p className="text-sm text-muted-foreground">
-                    Enable compass direction letters that appear outside reference lines when enabled. Letters will be included in exports and map splitting.
-                  </p>
-                  
-                  <div className="grid grid-cols-2 gap-4">
-                    <div className="flex items-center justify-between rounded-lg border p-3">
-                      <div className="space-y-0.5">
-                        <Label htmlFor="compass-north">North (N)</Label>
-                        <p className="text-xs text-muted-foreground">
-                          Show "N" at the top
-                        </p>
-                      </div>
-                      <Switch
-                        id="compass-north"
-                        checked={compassLetters.north}
-                        onCheckedChange={(checked) => 
-                          onCompassLettersChange?.({ ...compassLetters, north: checked })
-                        }
-                      />
-                    </div>
-
-                    <div className="flex items-center justify-between rounded-lg border p-3">
-                      <div className="space-y-0.5">
-                        <Label htmlFor="compass-south">South (S)</Label>
-                        <p className="text-xs text-muted-foreground">
-                          Show "S" at the bottom
-                        </p>
-                      </div>
-                      <Switch
-                        id="compass-south"
-                        checked={compassLetters.south}
-                        onCheckedChange={(checked) => 
-                          onCompassLettersChange?.({ ...compassLetters, south: checked })
-                        }
-                      />
-                    </div>
-
-                    <div className="flex items-center justify-between rounded-lg border p-3">
-                      <div className="space-y-0.5">
-                        <Label htmlFor="compass-east">East (E)</Label>
-                        <p className="text-xs text-muted-foreground">
-                          Show "E" at the right
-                        </p>
-                      </div>
-                      <Switch
-                        id="compass-east"
-                        checked={compassLetters.east}
-                        onCheckedChange={(checked) => 
-                          onCompassLettersChange?.({ ...compassLetters, east: checked })
-                        }
-                      />
-                    </div>
-
-                    <div className="flex items-center justify-between rounded-lg border p-3">
-                      <div className="space-y-0.5">
-                        <Label htmlFor="compass-west">West (W)</Label>
-                        <p className="text-xs text-muted-foreground">
-                          Show "W" at the left
-                        </p>
-                      </div>
-                      <Switch
-                        id="compass-west"
-                        checked={compassLetters.west}
-                        onCheckedChange={(checked) => 
-                          onCompassLettersChange?.({ ...compassLetters, west: checked })
-                        }
-                      />
-                    </div>
-                  </div>
-
-                  {showReferencePoints && (compassLetters.north || compassLetters.south || compassLetters.east || compassLetters.west) && (
-                    <div className="p-3 bg-blue-50 dark:bg-blue-950 rounded-lg">
-                      <p className="text-sm text-blue-800 dark:text-blue-200">
-                        <strong>Note:</strong> Compass letters will appear outside the reference lines when both are enabled. Export canvas will be automatically sized to include the letters.
-                      </p>
-                    </div>
-                  )}
-                </AccordionContent>
-              </AccordionItem>
-
-            </Accordion>
-          )}
-
-          {/* Slice Image Controls - Only show when map splitting is enabled */}
-          {hasImage && splitCols * splitRows > 1 && (
-            <div className="mt-4">
-              <SliceImageControls
-                selectedSliceIndex={selectedSliceIndex}
-                sliceNames={sliceNames}
-                sliceImageSettings={sliceImageSettings}
-                globalImageZoom={globalImageZoom}
-                globalPanOffset={globalPanOffset}
-                onSliceImageSettingsChange={onSliceImageSettingsChange}
-                onResetSliceSettings={onResetSliceSettings}
-                onResetAllSliceSettings={onResetAllSliceSettings}
-              />
-            </div>
-          )}
-        </div>
+    <div className="h-full overflow-y-auto overscroll-contain bg-card pb-6">
+      <div className="space-y-4 border-b px-5 py-5">
+        <div><p className="mb-1 text-[10px] font-semibold uppercase tracking-[.18em] text-muted-foreground">Arrangementskart</p><Label htmlFor={nameId} className="sr-only">Kartnavn</Label><Input id={nameId} value={mapName} maxLength={100} placeholder="Navn på arrangementet" onChange={event => setMapName(event.target.value)} className="h-10 text-base font-semibold" /></div>
+        <div className="flex gap-2"><Button size="sm" onClick={onChooseMap} className="flex-1"><MapPin className="mr-1.5 h-4 w-4" />Finn område</Button><Button size="sm" variant="outline" onClick={() => fileInput.current?.click()}><Upload className="mr-1.5 h-4 w-4" />Last opp</Button></div>
+        <input ref={fileInput} type="file" accept="image/*,application/pdf" className="hidden" aria-label="Last opp kartgrunnlag" onChange={event => { const file = event.target.files?.[0]; if (file) onImageUpload(file); event.target.value = ''; }} />
+        {imageDimensions && <p className="truncate text-xs text-muted-foreground" title={imageFile?.name}>{imageFile?.name || 'Kartgrunnlag'} · {imageDimensions.width} × {imageDimensions.height} px</p>}
       </div>
+      <fieldset disabled={!hasImage} className="min-w-0 disabled:opacity-50">
+        <Section number="1" title="Rutenett" icon={<Grid2X2 className="h-4 w-4" />}>
+          <div className="space-y-3"><div className="flex justify-between"><Label htmlFor={densityId} className="text-xs">Ruter i kartets bredde</Label><span className="text-xs font-semibold tabular-nums">{cols} kolonner</span></div><Slider aria-label="Ruter i kartets bredde" id={densityId} min={4} max={100} step={1} value={[Math.min(100, Math.max(4, cols))]} onValueChange={([value]) => { if (imageDimensions) setCellSize(unit === 'px' ? imageDimensions.width / value : imageDimensions.width / value * 25.4 / dpi); }} /></div>
+          <Toggle label="Koordinater i rutene" checked={showCenterCoords} onChange={setShowCenterCoords} />
+          <div className="grid grid-cols-3 gap-3">{[['Linjer', gridColor, setGridColor], ['Tekst', labelColor, setLabelColor], ['Ramme', backgroundColor, setBackgroundColor]].map(([name, color, setter]) => <label key={String(name)} className="space-y-1 text-xs text-muted-foreground"><span>{String(name)}</span><input aria-label={`${name} farge`} className="h-8 w-full cursor-pointer rounded border bg-background p-0.5" type="color" value={color as string} onChange={event => (setter as (color: string) => void)(event.target.value)} /></label>)}</div>
+          {referenceControls}
+          <details className="group text-xs"><summary className="cursor-pointer text-muted-foreground hover:text-foreground">Finjuster rutenettet</summary><div className="mt-3 space-y-3"><div className="grid grid-cols-2 gap-3"><NumberField label={`Rutestørrelse (${unit})`} value={cellSize} min={1} max={10000} step={.1} onChange={setCellSize} /><NumberField label="Linjetykkelse" value={gridThickness} min={.25} max={10} step={.25} onChange={setGridThickness} /></div><label className="flex items-center justify-between">Måleenhet<select aria-label="Måleenhet" className="rounded border bg-background p-2" value={unit} onChange={event => { const next = event.target.value as 'px' | 'mm'; if (next !== unit) { setCellSize(next === 'px' ? cellSize * dpi / 25.4 : cellSize * 25.4 / dpi); setUnit(next); } }}><option value="px">Piksler</option><option value="mm">Millimeter</option></select></label>{unit === 'mm' && <NumberField label="DPI for millimeterberegning" value={dpi} min={36} max={1200} onChange={setDpi} />}<Toggle label="Vis rutestørrelse" checked={showScaleBar} onChange={setShowScaleBar} /><p className="leading-relaxed text-muted-foreground">Rutene er posisjonsreferanser. Millimeter og piksler beskriver kartbildet, ikke avstand i terrenget.</p></div></details>
+        </Section>
+        <Section number="2" title="Plasser kartet" icon={<Maximize2 className="h-4 w-4" />}>
+          {total > 1 && <div className="space-y-1.5"><Label htmlFor={scopeId} className="text-xs">Endringene gjelder</Label><select id={scopeId} className="h-10 w-full rounded-md border bg-background px-3 text-sm" value={selectedSliceIndex ?? 'all'} onChange={event => setSelectedSliceIndex(event.target.value === 'all' ? null : Number(event.target.value))}><option value="all">Hele kartet · alle deler</option>{sliceNames.map((name, i) => <option key={i} value={i}>{name}</option>)}</select></div>}
+          <div className="space-y-3"><div className="flex justify-between"><Label htmlFor={zoomId} className="text-xs">Forstørrelse av kartgrunnlag</Label><span className="text-xs font-semibold tabular-nums">{Math.round(zoom * 100)} %</span></div><Slider aria-label="Forstørrelse av kartgrunnlag" id={zoomId} min={.1} max={5} step={.01} value={[Math.min(5, zoom)]} onValueChange={([value]) => changeZoom(value)} /></div>
+          <p className="text-xs leading-relaxed text-muted-foreground">Velg «Flytt kart» over kartet og dra for å plassere kartgrunnlaget under rutenettet.</p>
+          <div className="grid grid-cols-[1fr_auto_auto] items-end gap-2"><NumberField label="Rotasjon (grader)" value={normalizeRotation(rotation)} min={-359} max={359} step={.1} onChange={angle => onInteractiveRotation?.(angle)} /><Button size="icon" variant="outline" className="h-9 w-9" aria-label="Roter 90 grader mot klokken" onClick={() => onRotateImage?.('left')}><RotateCcw className="h-4 w-4" /></Button><Button size="icon" variant="outline" className="h-9 w-9" aria-label="Roter 90 grader med klokken" onClick={() => onRotateImage?.('right')}><RotateCw className="h-4 w-4" /></Button></div>
+          <div className="flex gap-2"><Button size="sm" variant={isRotationMode ? 'default' : 'outline'} className="flex-1" onClick={onToggleRotationMode}>Fri rotasjon</Button><Button size="sm" variant="outline" className="flex-1" onClick={onSetNorthUp}><Compass className="mr-1.5 h-4 w-4" />Nord opp</Button></div>
+          <Button size="sm" variant="ghost" className="w-full text-xs" disabled={!validSplit} onClick={fitSource}><Maximize2 className="mr-2 h-3.5 w-3.5" />Tilpass hele kartgrunnlaget</Button>
+          {selectedSliceIndex !== null && slice && <Button size="sm" variant="ghost" className="w-full text-xs" onClick={() => onResetSliceSettings?.(selectedSliceIndex)}><Undo2 className="mr-2 h-3.5 w-3.5" />Bruk felles plassering igjen</Button>}
+          <details className="text-xs"><summary className="cursor-pointer text-muted-foreground hover:text-foreground">Nordretning og nøyaktig plassering</summary><div className="mt-3 space-y-3"><NumberField label="Nord i originalkartet (grader)" value={northOffset} min={0} max={359} step={.1} onChange={angle => onNorthOffsetChange?.(angle)} /><p className="leading-relaxed text-muted-foreground">0° = opp, 90° = høyre. Kart fra adressesøk har nord opp. Kontroller nordretningen i kart du laster opp.</p><div className="grid grid-cols-2 gap-3"><NumberField label="Forskyvning X (px)" value={pan.x} min={-100000} max={100000} step={.1} onChange={x => changePan({ ...pan, x })} /><NumberField label="Forskyvning Y (px)" value={pan.y} min={-100000} max={100000} step={.1} onChange={y => changePan({ ...pan, y })} /></div>{compassLetters && <Toggle label="Vis N, E, S og W i retningsfeltet" checked={Object.values(compassLetters).some(Boolean)} onChange={enabled => onCompassLettersChange?.({ north: enabled, south: enabled, east: enabled, west: enabled })} />}</div></details>
+        </Section>
+        <Section number="3" title="Del inn området" icon={<Scissors className="h-4 w-4" />}>
+          <div className="grid grid-cols-2 gap-3"><NumberField label="Kolonner med kartdeler" value={splitCols} min={1} max={Math.min(10, limits.cols)} onChange={setSplitCols} /><NumberField label="Rader med kartdeler" value={splitRows} min={1} max={Math.min(10, limits.rows)} onChange={setSplitRows} /></div>
+          <div className="grid grid-cols-4 gap-1.5">{[[1, 1], [2, 2], [3, 2], [4, 3]].map(([cols, rows]) => <Button key={`${cols}-${rows}`} size="sm" disabled={cols > limits.cols || rows > limits.rows} variant={splitCols === cols && splitRows === rows ? 'default' : 'outline'} className="h-8 px-1 text-xs" onClick={() => { setSplitCols(cols); setSplitRows(rows); }}>{cols} × {rows}</Button>)}</div>
+          <p className="text-xs leading-relaxed text-muted-foreground">{total} kartdel{total > 1 ? 'er' : ''}. Delene møtes på gridlinjene. Radnumrene fortsetter nedover, og bokstavene fortsetter mot høyre. Ny inndeling bruker felles kartplassering.</p>
+          {!validSplit && <p role="alert" className="text-xs font-medium text-destructive">{gridError || `Rutenettet har ${limits.cols} kolonner og ${limits.rows} rader. Velg færre kartdeler eller mindre gridruter.`}</p>}
+          {total > 1 && <><div className="grid max-h-36 gap-1.5 overflow-y-auto" style={{ gridTemplateColumns: `repeat(${Math.min(4, splitCols)}, minmax(0, 1fr))` }}>{sliceNames.map((name, index) => <button key={index} title={name} className={`min-h-9 truncate rounded-md border px-2 text-xs ${selectedSliceIndex === index ? 'border-primary bg-primary/10 font-semibold text-primary' : 'bg-background hover:border-primary/50'}`} onClick={() => setSelectedSliceIndex(selectedSliceIndex === index ? null : index)}>{name}</button>)}</div>{selectedSliceIndex !== null && <div className="space-y-1.5"><Label htmlFor={sliceNameId} className="text-xs">Navn på valgt del</Label><Input id={sliceNameId} value={sliceNames[selectedSliceIndex] || ''} maxLength={100} onChange={event => setSliceNames(selectedSliceIndex, event.target.value)} placeholder={`Del ${selectedSliceIndex + 1}`} className="h-9" /></div>}{Object.keys(sliceImageSettings || {}).length > 0 && <Button size="sm" variant="ghost" className="w-full text-xs" onClick={onResetAllSliceSettings}>Bruk felles plassering på alle deler</Button>}</>}
+        </Section>
+      </fieldset>
     </div>
   );
 }

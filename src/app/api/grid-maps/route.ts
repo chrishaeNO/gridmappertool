@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma';
 import { getUserFromRequest } from '@/lib/auth';
 import { gridMapSchema } from '@/lib/validation';
 import { apiRateLimit } from '@/lib/rate-limit';
+import { Prisma } from '@/generated/prisma';
 
 export async function POST(request: NextRequest) {
   try {
@@ -36,7 +37,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const mapData = await request.json();
+    const mapData = await request.json().catch(() => null);
     
     // Validate input data
     const validationResult = gridMapSchema.safeParse(mapData);
@@ -50,15 +51,13 @@ export async function POST(request: NextRequest) {
       );
     }
     // Remove fields that shouldn't be set directly
-    const {
-      shared,
-      accessCode,
-      ...safeMapData
-    } = mapData;
+    const { shared: _shared, mapSource, ...safeMapData } = validationResult.data;
     
     const processedData = {
       ...safeMapData,
+      ...(mapSource !== undefined && { mapSource: mapSource === null ? Prisma.DbNull : mapSource }),
       userId: user.id,
+      shared: false,
     };
     
     const gridMap = await prisma.gridMap.create({
@@ -90,10 +89,13 @@ export async function GET(request: NextRequest) {
 
     const gridMaps = await prisma.gridMap.findMany({
       where: { userId: user.id },
-      orderBy: { createdAt: 'desc' }
+      orderBy: { createdAt: 'desc' },
+      // The dashboard needs a list, not every full-resolution map image.
+      // Fetch the complete document only when its editor/viewer is opened.
+      select: { id: true, name: true, createdAt: true, shared: true, accessCode: true },
     });
 
-    return NextResponse.json(gridMaps);
+    return NextResponse.json(gridMaps, { headers: { 'Cache-Control': 'private, no-store' } });
   } catch (error) {
     console.error('Error fetching grid maps:', error);
     return NextResponse.json(

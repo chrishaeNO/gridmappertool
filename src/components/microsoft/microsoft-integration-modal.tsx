@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useMicrosoftAuth } from '@/contexts/microsoft-auth-context';
 import { OneDriveItem } from '@/lib/microsoft-graph';
 import { Button } from '@/components/ui/button';
@@ -38,6 +38,7 @@ export default function MicrosoftIntegrationModal({
   const { toast } = useToast();
   
   const [activeTab, setActiveTab] = useState(initialTab);
+  useEffect(() => { if (open) setActiveTab(initialTab); }, [open, initialTab]);
   const [selectedFolder, setSelectedFolder] = useState<OneDriveItem | null>(null);
   const [showFolderPicker, setShowFolderPicker] = useState(false);
   const [showTeamsDialog, setShowTeamsDialog] = useState(false);

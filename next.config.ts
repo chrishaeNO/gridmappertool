@@ -5,9 +5,6 @@ import path from 'path';
 
 const nextConfig: NextConfig = {
   /* config options here */
-  typescript: {
-    ignoreBuildErrors: true,
-  },
   experimental: {
     serverActions: {
       bodySizeLimit: '10mb', // Increase from default 1mb to 10mb

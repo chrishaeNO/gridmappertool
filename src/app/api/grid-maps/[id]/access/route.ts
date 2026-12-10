@@ -18,7 +18,10 @@ export async function POST(
 
     const { id } = await params;
     const body = await request.json();
-    const accessCode = typeof body.accessCode === 'string' ? body.accessCode : '';
+    const accessCode = typeof body?.accessCode === 'string' ? body.accessCode.trim() : '';
+    if (!accessCode || accessCode.length > 128) {
+      return NextResponse.json({ error: 'Invalid access code' }, { status: 400 });
+    }
 
     const gridMap = await prisma.gridMap.findUnique({
       where: { id },
@@ -33,8 +36,8 @@ export async function POST(
       return NextResponse.json({ error: 'Invalid access code' }, { status: 401 });
     }
 
-    const response = NextResponse.json({ verified: true });
-    response.cookies.set(`grid-map-access-${id}`, generateMapAccessToken(id), {
+    const response = NextResponse.json({ verified: true }, { headers: { 'Cache-Control': 'private, no-store' } });
+    response.cookies.set(`grid-map-access-${id}`, generateMapAccessToken(id, gridMap.accessCode), {
       httpOnly: true,
       sameSite: 'lax',
       secure: process.env.NODE_ENV === 'production',

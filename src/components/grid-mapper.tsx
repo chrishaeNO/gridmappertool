@@ -70,6 +70,9 @@ export type GridMapperProps = {
         bottom: string;
         left: string;
     }>>;
+    northOffset?: number;
+    onNorthOffsetChange?: (angle: number) => void;
+    onChooseMap?: () => void;
     imageRotation?: number;
     onRotateImage?: (direction: 'left' | 'right') => void;
     onSetNorthUp?: () => void;
@@ -140,6 +143,9 @@ export default function GridMapper({
     onToggleReferencePoints,
     referenceColors,
     setReferenceColors,
+    northOffset,
+    onNorthOffsetChange,
+    onChooseMap,
     imageRotation,
     onRotateImage,
     onSetNorthUp,
@@ -163,7 +169,7 @@ export default function GridMapper({
   };
 
   return (
-    <div className="flex flex-col md:grid md:grid-cols-[350px_1fr] h-full" onClick={() => setClickedCoords(null)}>
+    <div className="flex flex-col md:grid md:grid-cols-[350px_1fr] h-full min-w-0">
       {/* Desktop Control Panel - Hidden on mobile */}
       <div className="hidden md:block border-r bg-card/50 backdrop-blur-sm h-full overflow-hidden">
         <ControlPanel
@@ -213,6 +219,12 @@ export default function GridMapper({
           onSliceImageSettingsChange={onSliceImageSettingsChange}
           onResetSliceSettings={onResetSliceSettings}
           onResetAllSliceSettings={onResetAllSliceSettings}
+          onChooseMap={onChooseMap}
+          onImageZoomChange={setImageZoom}
+          onPanOffsetChange={setPanOffset}
+          onInteractiveRotation={onInteractiveRotation}
+          northOffset={northOffset}
+          onNorthOffsetChange={onNorthOffsetChange}
           imageRotation={imageRotation}
           onRotateImage={onRotateImage}
           onSetNorthUp={onSetNorthUp}
@@ -221,7 +233,7 @@ export default function GridMapper({
         />
       </div>
       {/* Image Workspace - Full width on mobile */}
-      <div className="flex-1 min-h-0">
+      <div className="flex-1 min-h-0 min-w-0">
         <ImageWorkspace
         imageSrc={imageSrc}
         imageRef={imageRef}
@@ -258,6 +270,7 @@ export default function GridMapper({
         showReferencePoints={showReferencePoints}
         referenceColors={referenceColors}
         setReferenceColors={setReferenceColors}
+        northOffset={northOffset}
         imageRotation={imageRotation}
         onRotateImage={onRotateImage}
         onSetNorthUp={onSetNorthUp}
