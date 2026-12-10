@@ -6,7 +6,6 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { cn } from '@/lib/utils';
-import { loadMapboxLogo, MAPBOX_LOGO_HEIGHT, MAPBOX_LOGO_WIDTH } from '@/lib/mapbox-logo';
 import {
   MAX_MAP_ZOOM, MIN_MAP_ZOOM, TILE_SIZE, parseAddressResults, parsePlaceResults,
   projectLocation, rectangleBounds, selectionRectangle, unprojectPoint, visibleMapTiles,
@@ -249,29 +248,7 @@ export default function MapboxSelector({ onImageSelect, onClose }: MapboxSelecto
       const context = output.getContext('2d');
       if (!context) throw new Error('Nettleseren kunne ikke opprette kartbildet.');
       context.drawImage(canvasRef.current, rect.x, rect.y, rect.width, rect.height, 0, 0, rect.width, rect.height);
-      const mapboxLogo = provider === 'mapbox' ? await loadMapboxLogo() : null;
       const credit = provider === 'mapbox' ? attribution : `${attribution} · openstreetmap.org/copyright`;
-      // Attribution is part of the original image and is also persisted separately
-      // so individual sheets and exports can retain their own legible credit.
-      const fontSize = 11;
-      context.font = `${fontSize}px sans-serif`;
-      const lineHeight = 16;
-      const words = credit.split(' ');
-      const lines: string[] = [];
-      let line = '';
-      for (const word of words) {
-        if (line && context.measureText(`${line} ${word}`).width > rect.width - 12) { lines.push(line); line = word; }
-        else line = line ? `${line} ${word}` : word;
-      }
-      if (line) lines.push(line);
-      const logoRowHeight = mapboxLogo ? MAPBOX_LOGO_HEIGHT + 4 : 0;
-      const footerHeight = lines.length * lineHeight + 8 + logoRowHeight;
-      context.fillStyle = 'rgba(255,255,255,0.95)';
-      context.fillRect(0, output.height - footerHeight, output.width, footerHeight);
-      if (mapboxLogo) context.drawImage(mapboxLogo, 6, output.height - footerHeight + 4, MAPBOX_LOGO_WIDTH, MAPBOX_LOGO_HEIGHT);
-      context.fillStyle = '#172334';
-      context.textBaseline = 'top';
-      lines.forEach((value, index) => context.fillText(value, 6, output.height - footerHeight + 4 + logoRowHeight + index * lineHeight));
       await onImageSelect(output.toDataURL('image/png'), { naturalWidth: output.width, naturalHeight: output.height }, {
         provider, attribution: credit, northOffset: 0, locationName,
         bounds: rectangleBounds(rect, viewport, center, zoom),

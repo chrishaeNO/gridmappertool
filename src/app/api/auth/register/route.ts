@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { hashPassword, generateToken, validateEmail, validatePassword } from '@/lib/auth';
+import { assertAuthConfigured, hashPassword, generateToken, validateEmail, validatePassword } from '@/lib/auth';
 
 export async function POST(request: NextRequest) {
   try {
@@ -42,6 +42,9 @@ export async function POST(request: NextRequest) {
         { status: 409 }
       );
     }
+
+    // Fail before creating the account when authentication cannot sign it in.
+    assertAuthConfigured();
 
     // Hash password and create user
     const hashedPassword = await hashPassword(password);

@@ -98,6 +98,13 @@ async function save(page) {
   await page.getByRole('button', { name: 'Lagre', exact: true }).waitFor({ state: 'visible' });
   return structuredClone(state.saves.at(-1));
 }
+async function shortcutSave(page) {
+  const response = page.waitForResponse(response => /\/api\/grid-maps(?:\/fixture-map)?$/.test(response.url()) && ['POST', 'PUT'].includes(response.request().method()) && response.request().postDataJSON()?.imageSrc);
+  await page.keyboard.press('Control+s');
+  await response;
+  await page.getByRole('button', { name: 'Lagre', exact: true }).waitFor({ state: 'visible' });
+  return structuredClone(state.saves.at(-1));
+}
 async function matrices(page) {
   return page.locator('[data-sheet-index]').evaluateAll(elements => Object.fromEntries(elements.map(element => [element.getAttribute('data-sheet-index'), element.querySelector('image').getAttribute('transform')])));
 }
@@ -275,6 +282,11 @@ function twoPagePdf() {
   close(whole.imageZoom, 1.12, 'global crop zoom');
   assert.equal(whole.imageRotation, 23); assert.equal(whole.northOffset, 17);
   assert.deepEqual(whole.panOffset, { x: -24, y: 19 });
+  const rotationInput = page.getByLabel('Rotasjon (grader)', { exact: true });
+  await rotationInput.fill('24');
+  assert.equal((await shortcutSave(page)).imageRotation, 24, 'Ctrl+S saves the numeric draft without leaving the field');
+  await rotationInput.fill('23');
+  assert.equal((await shortcutSave(page)).imageRotation, 23, 'Ctrl+S saves the restored numeric draft');
   const initialSheets = await readGridSheets(page);
   assertSheetNumbering(initialSheets, whole);
   const sharedTransforms = await matrices(page);
@@ -472,6 +484,18 @@ function twoPagePdf() {
   await screenshot(mobile, 'gridmapper-editor-mobile.png');
   const mobileExport = await downloadSelection(mobile, ['Backstage']);
   assert.deepEqual(pngSize(mobileExport.bytes), pngSize(exported.bytes));
+  await mobile.setViewportSize({ width: 844, height: 390 });
+  await mobile.getByRole('button', { name: /^Eksporter(?: kartet)?$/, exact: true }).click();
+  const landscapeExport = mobile.getByRole('dialog', { name: 'Eksporter gridkart' });
+  await landscapeExport.waitFor();
+  const exportMetrics = await landscapeExport.evaluate(element => ({ clientHeight: element.clientHeight, scrollHeight: element.scrollHeight }));
+  assert.ok(exportMetrics.clientHeight <= 352, `export dialog is capped inside short landscape viewport: ${JSON.stringify(exportMetrics)}`);
+  assert.ok(exportMetrics.scrollHeight > exportMetrics.clientHeight, `export dialog itself scrolls when content is tall: ${JSON.stringify(exportMetrics)}`);
+  await landscapeExport.evaluate(element => { element.scrollTop = element.scrollHeight; });
+  const downloadBox = await landscapeExport.getByRole('button', { name: /^Last ned / }).boundingBox();
+  assert.ok(downloadBox && downloadBox.y >= 0 && downloadBox.y + downloadBox.height <= 390, `download button is reachable inside short landscape viewport: ${JSON.stringify(downloadBox)}`);
+  await landscapeExport.getByRole('button', { name: 'Avbryt', exact: true }).click();
+  await landscapeExport.waitFor({ state: 'hidden' });
   assert.deepEqual(state.errors, [], 'no unhandled browser runtime errors');
   console.log('PASS mobile: responsive editor, current crop/north in controls, real PNG download');
   const guestContext = await browser.newContext({ viewport: { width: 1200, height: 900 } });
