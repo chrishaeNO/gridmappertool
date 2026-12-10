@@ -1,47 +1,16 @@
 'use client';
 
-import React from 'react';
-import { Compass } from 'lucide-react';
+import NorthArrow from './north-arrow';
+import { normalizeRotation } from '@/lib/map-geometry';
 
-interface CompassOverlayProps {
-  rotation: number;
-  onSetNorthUp?: () => void;
-}
-
-export default function CompassOverlay({ rotation, onSetNorthUp }: CompassOverlayProps) {
+export default function CompassOverlay({ rotation, northOffset = 0, onSetNorthUp }: { rotation: number; northOffset?: number; onSetNorthUp?: () => void }) {
+  const angle = normalizeRotation(rotation + northOffset);
+  const content = <><NorthArrow rotation={angle} size={32} /><span className="whitespace-nowrap text-xs font-medium">Nord {Math.round(angle)}°</span></>;
   return (
-    <div className="absolute top-4 right-4 z-10">
-      <div 
-        className="bg-background/90 backdrop-blur-sm border rounded-lg p-3 shadow-lg cursor-pointer hover:bg-background/95 transition-colors"
-        onClick={onSetNorthUp}
-        title="Click to set North up"
-      >
-        <div className="flex flex-col items-center gap-2">
-          <div className="relative">
-            <Compass 
-              className="h-8 w-8 text-primary" 
-              style={{ 
-                transform: `rotate(${-rotation}deg)`,
-                transformOrigin: 'center center',
-                transition: 'transform 0.3s ease'
-              }} 
-            />
-            {/* North indicator */}
-            <div 
-              className="absolute top-0 left-1/2 transform -translate-x-1/2 -translate-y-1 w-2 h-2 bg-red-500 rounded-full"
-              style={{ 
-                transform: `translateX(-50%) translateY(-4px) rotate(${-rotation}deg)`,
-                transformOrigin: 'center center',
-                transition: 'transform 0.3s ease'
-              }}
-            />
-          </div>
-          <div className="text-xs text-center">
-            <div className="font-semibold">N</div>
-            <div className="text-muted-foreground">{rotation}°</div>
-          </div>
-        </div>
-      </div>
+    <div className="shrink-0" data-testid="workspace-north-control">
+      {onSetNorthUp ? (
+        <button type="button" onClick={onSetNorthUp} title="Roter kartet slik at nord peker opp" className="flex h-9 items-center gap-1.5 rounded-lg border bg-background px-2 hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{content}</button>
+      ) : <div className="flex h-9 items-center gap-1.5 rounded-lg border bg-background px-2">{content}</div>}
     </div>
   );
 }

@@ -1,167 +1,35 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
+import { useEffect, useState } from 'react';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
-import { Label } from '@/components/ui/label';
-import { Download } from 'lucide-react';
+import { Compass, Download, Loader2 } from 'lucide-react';
 
-interface ExportDialogProps {
+type ExportDialogProps = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   sliceNames: string[];
   splitCols: number;
   splitRows: number;
-  onExport: (selectedSlices: boolean[]) => void;
-}
+  onExport: (selectedSlices: boolean[]) => void | Promise<void>;
+  busy?: boolean;
+  progress?: string;
+};
 
-export default function ExportDialog({
-  open,
-  onOpenChange,
-  sliceNames,
-  splitCols,
-  splitRows,
-  onExport,
-}: ExportDialogProps) {
-  const [selectedSlices, setSelectedSlices] = useState<boolean[]>([]);
-
-  // Initialize selectedSlices when dialog opens or slice count changes
-  useEffect(() => {
-    if (open && sliceNames.length > 0) {
-      setSelectedSlices(new Array(sliceNames.length).fill(true));
-    }
-  }, [open, sliceNames.length]);
-
-  const handleSelectAll = () => {
-    setSelectedSlices(new Array(sliceNames.length).fill(true));
-  };
-
-  const handleSelectNone = () => {
-    setSelectedSlices(new Array(sliceNames.length).fill(false));
-  };
-
-  const handleSliceToggle = (index: number, checked: boolean) => {
-    const newSelected = [...selectedSlices];
-    newSelected[index] = checked;
-    setSelectedSlices(newSelected);
-  };
-
-  const selectedCount = selectedSlices.filter(Boolean).length;
-  const totalSlices = sliceNames.length;
-
-  const handleExport = () => {
-    if (selectedCount === 0) return;
-    onExport(selectedSlices);
-    onOpenChange(false);
-  };
-
-  // For single slice (no splitting), export directly
-  if (splitCols === 1 && splitRows === 1) {
-    return (
-      <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <Download className="h-5 w-5" />
-              Export Map
-            </DialogTitle>
-            <DialogDescription>
-              Export your map as a high-resolution image file.
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => onOpenChange(false)}>
-              Cancel
-            </Button>
-            <Button onClick={() => handleExport()}>
-              Export Map
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-    );
-  }
-
+export default function ExportDialog({ open, onOpenChange, sliceNames, splitCols, splitRows, onExport, busy = false, progress }: ExportDialogProps) {
+  const count = splitCols * splitRows;
+  const [selected, setSelected] = useState<boolean[]>([]);
+  useEffect(() => { if (open) setSelected(Array.from({ length: count }, () => true)); }, [open, count]);
+  const selectedCount = selected.filter(Boolean).length;
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <Download className="h-5 w-5" />
-            Export Slices
-          </DialogTitle>
-          <DialogDescription>
-            Select which slices to export. Each slice will be saved as a separate high-resolution image.
-          </DialogDescription>
-        </DialogHeader>
-        
-        <div className="space-y-4">
-          <div className="flex items-center justify-between">
-            <Label className="text-sm font-medium">
-              Select Slices ({selectedCount} of {totalSlices})
-            </Label>
-            <div className="flex gap-2">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={handleSelectAll}
-                className="h-8 px-3 text-xs"
-              >
-                All
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={handleSelectNone}
-                className="h-8 px-3 text-xs"
-              >
-                None
-              </Button>
-            </div>
-          </div>
-          
-          <div 
-            className="grid gap-3 max-h-60 overflow-y-auto" 
-            style={{ gridTemplateColumns: `repeat(${Math.min(splitCols, 3)}, 1fr)` }}
-          >
-            {sliceNames.map((name, index) => (
-              <div key={index} className="flex items-center space-x-2">
-                <Checkbox
-                  id={`export-slice-${index}`}
-                  checked={selectedSlices[index] || false}
-                  onCheckedChange={(checked) => handleSliceToggle(index, checked === true)}
-                />
-                <Label 
-                  htmlFor={`export-slice-${index}`}
-                  className="text-sm cursor-pointer truncate"
-                  title={name}
-                >
-                  {name}
-                </Label>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>
-            Cancel
-          </Button>
-          <Button 
-            onClick={handleExport}
-            disabled={selectedCount === 0}
-          >
-            Export {selectedCount > 0 ? `${selectedCount} Slice${selectedCount > 1 ? 's' : ''}` : 'Slices'}
-          </Button>
-        </DialogFooter>
+    <Dialog open={open} onOpenChange={value => { if (!busy) onOpenChange(value); }}>
+      <DialogContent className="sm:max-w-lg">
+        <DialogHeader><DialogTitle className="flex items-center gap-2"><Download className="h-5 w-5 text-primary" />Eksporter gridkart</DialogTitle><DialogDescription>Velg delene du trenger til briefing, utskrift eller deling med sikkerhetspersonellet.</DialogDescription></DialogHeader>
+        <div className="rounded-lg border bg-muted/40 p-4 text-sm"><p className="font-medium">{selectedCount > 1 ? 'PNG-bilder i én ZIP-fil' : 'PNG-bilde'}</p><p className="mt-1 text-xs leading-relaxed text-muted-foreground">Kartnavn, koordinater og nordpil følger med på hver del. Eksporten bruker kartplasseringen du ser i editoren.</p><p className="mt-2 flex items-center gap-1.5 text-xs text-primary"><Compass className="h-3.5 w-3.5" />Nordretningen følger kartets rotasjon.</p></div>
+        {count > 1 && <div className="space-y-3"><div className="flex items-center justify-between"><p className="text-sm font-medium">{selectedCount} av {count} deler valgt</p><div className="flex gap-2"><Button size="sm" variant="ghost" disabled={busy} onClick={() => setSelected(Array(count).fill(true))}>Alle</Button><Button size="sm" variant="ghost" disabled={busy} onClick={() => setSelected(Array(count).fill(false))}>Ingen</Button></div></div><div className="grid max-h-64 gap-2 overflow-y-auto" style={{ gridTemplateColumns: `repeat(${Math.min(splitCols, 2)}, minmax(0, 1fr))` }}>{Array.from({ length: count }, (_, index) => <label key={index} className={`flex min-w-0 cursor-pointer items-center gap-3 rounded-lg border p-3 ${selected[index] ? 'border-primary/40 bg-primary/5' : ''}`}><Checkbox checked={selected[index] || false} disabled={busy} onCheckedChange={checked => setSelected(old => old.map((value, i) => i === index ? checked === true : value))} aria-label={`Eksporter ${sliceNames[index] || `Del ${index + 1}`}`} /><span className="truncate text-sm">{sliceNames[index] || `Del ${index + 1}`}</span></label>)}</div></div>}
+        {busy && <p role="status" className="flex items-center gap-2 text-sm"><Loader2 className="h-4 w-4 animate-spin" />{progress || 'Lager kartfilene …'}</p>}
+        <DialogFooter><Button variant="outline" disabled={busy} onClick={() => onOpenChange(false)}>Avbryt</Button><Button disabled={busy || selectedCount === 0} onClick={() => void onExport(selected)}>{busy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Download className="mr-2 h-4 w-4" />}Last ned {selectedCount > 1 ? `${selectedCount} kartdeler` : 'kartet'}</Button></DialogFooter>
       </DialogContent>
     </Dialog>
   );

@@ -20,6 +20,7 @@ interface AccessCodeModalProps {
   onSubmit: (code: string) => void;
   error?: string;
   isLoading?: boolean;
+  onCancel?: () => void;
 }
 
 export default function AccessCodeModal({ 
@@ -27,7 +28,8 @@ export default function AccessCodeModal({
   mapName, 
   onSubmit, 
   error,
-  isLoading = false
+  isLoading = false,
+  onCancel,
 }: AccessCodeModalProps) {
   const [accessCode, setAccessCode] = useState('');
   const [showCode, setShowCode] = useState(false);
@@ -40,15 +42,15 @@ export default function AccessCodeModal({
   };
 
   return (
-    <Dialog open={open} onOpenChange={() => {}}>
+    <Dialog open={open} onOpenChange={nextOpen => { if (!nextOpen && !isLoading) onCancel?.(); }}>
       <DialogContent className="sm:max-w-md" onPointerDownOutside={(e) => e.preventDefault()}>
         <DialogHeader>
           <div className="flex items-center gap-2">
             <Lock className="h-5 w-5 text-primary" />
-            <DialogTitle>Access Code Required</DialogTitle>
+            <DialogTitle>Tilgangskode kreves</DialogTitle>
           </div>
           <DialogDescription>
-            This map "{mapName}" is protected. Please enter the access code to continue.
+            «{mapName}» er beskyttet. Skriv inn koden du har fått fra kartets eier.
           </DialogDescription>
         </DialogHeader>
         
@@ -60,17 +62,19 @@ export default function AccessCodeModal({
           )}
           
           <div className="space-y-2">
-            <Label htmlFor="access-code">Access Code</Label>
+            <Label htmlFor="access-code">Tilgangskode</Label>
             <div className="relative">
               <Input
                 id="access-code"
                 type={showCode ? 'text' : 'password'}
-                placeholder="Enter access code"
+                placeholder="Skriv tilgangskoden"
                 value={accessCode}
                 onChange={(e) => setAccessCode(e.target.value)}
                 disabled={isLoading}
                 className="pr-10"
                 autoFocus
+                maxLength={128}
+                autoComplete="off"
               />
               <Button
                 type="button"
@@ -79,6 +83,7 @@ export default function AccessCodeModal({
                 className="absolute right-0 top-0 h-full px-3 py-2 hover:bg-transparent"
                 onClick={() => setShowCode(!showCode)}
                 disabled={isLoading}
+                aria-label={showCode ? 'Skjul tilgangskoden' : 'Vis tilgangskoden'}
               >
                 {showCode ? (
                   <EyeOff className="h-4 w-4" />
@@ -98,17 +103,17 @@ export default function AccessCodeModal({
               {isLoading ? (
                 <>
                   <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white mr-2" />
-                  Verifying...
+                  Kontrollerer …
                 </>
               ) : (
-                'Access Map'
+                'Åpne kartet'
               )}
             </Button>
           </div>
         </form>
         
         <p className="text-xs text-muted-foreground text-center">
-          Contact the map owner if you don't have the access code.
+          Kontakt kartets eier hvis du mangler koden.
         </p>
       </DialogContent>
     </Dialog>

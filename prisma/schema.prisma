@@ -50,6 +50,10 @@ model GridMap {
   showScaleBar        Boolean  @default(true)
   imageZoom           Float    @default(1)
   imageRotation       Float    @default(0)
+  transformVersion    Int      @default(1)
+  northOffset         Float    @default(0)
+  compassLetters      Json     @default("{\"north\": false, \"south\": false, \"east\": false, \"west\": false}")
+  mapSource           Json?
   panOffset           Json     @default("{\"x\": 0, \"y\": 0}")
   sliceImageSettings  Json     @default("{}")
   shared              Boolean  @default(false)

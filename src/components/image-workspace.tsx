@@ -1,20 +1,14 @@
-import React, { useState, useEffect, useMemo, useCallback, useRef, type Dispatch, type SetStateAction } from "react";
-import { cn } from '@/lib/utils';
-import { getColumnLabel } from '@/utils/columnLabels';
-import Image from "next/image";
-import { UploadCloud, ZoomIn, ZoomOut, Maximize2, Palette, RotateCcw } from "lucide-react";
+'use client';
+
+import React, { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
+import { Hand, Move, ZoomIn, ZoomOut, Maximize2, UploadCloud } from 'lucide-react';
 import GridDisplayContainer from './grid-display-container';
-import ImageGridDisplay from './image-grid-display';
-import ScaleBar from './scale-bar';
 import CompassOverlay from './compass-overlay';
 import InteractiveRotationOverlay from './interactive-rotation-overlay';
-import CompassLettersOverlay from './compass-letters-overlay';
-import { Slider } from "@/components/ui/slider";
+import { Button } from './ui/button';
+import { cn } from '@/lib/utils';
+import { getCellSizePx, getMapLayout } from '@/lib/map-geometry';
 import { useDragDrop } from '@/hooks/use-drag-drop';
-import { useToast } from '@/hooks/use-toast';
-import { formatFileSize } from '@/utils/image-compression';
-import './shared-map-styles.css';
-
 export type ImageDimensions = {
   width: number;
   height: number;
@@ -75,6 +69,8 @@ type ImageWorkspaceProps = {
     left: string;
   }>>;
   imageRotation?: number;
+  northOffset?: number;
+  visibleSliceIndex?: number | null;
   onRotateImage?: (direction: 'left' | 'right') => void;
   onSetNorthUp?: () => void;
   isRotationMode?: boolean;
@@ -96,606 +92,227 @@ type ImageWorkspaceProps = {
 };
 
 export default function ImageWorkspace({
-  imageSrc,
-  imageRef,
-  imageDimensions,
-  onImageLoad,
-  onImageUpload,
-  cellSize,
-  unit,
-  dpi,
-  gridOffset,
-  onHover,
-  hoveredCoords,
-  gridColor,
-  labelColor,
-  backgroundColor,
-  gridThickness,
-  splitCols,
-  splitRows,
-  showCenterCoords,
-  showScaleBar,
-  onGridCropChange,
-  sliceNames,
-  setSliceNames,
-  selectedSliceIndex,
-  setSelectedSliceIndex,
-  isReadOnly = false,
-  imageZoom,
-  setImageZoom,
-  panOffset,
-  setPanOffset,
-  sliceImageSettings,
-  onSliceImageSettingsChange,
-  clickedCoords,
-  onCellClick,
-  disablePanning = false,
-  showReferencePoints = false,
-  referenceColors = {
-    top: '#ffffff',    // White
-    right: '#ff0000',  // Red
-    bottom: '#000000', // Black
-    left: '#01b050'    // Green (updated standard)
-  },
-  setReferenceColors,
-  imageRotation = 0,
-  onRotateImage,
-  onSetNorthUp,
-  isRotationMode = false,
-  onToggleRotationMode,
-  onInteractiveRotation,
-  compassLetters = { north: false, south: false, east: false, west: false },
-  onCompassLettersChange,
+  imageSrc, imageRef, imageDimensions, onImageLoad, onImageUpload, cellSize, unit, dpi, gridOffset,
+  onHover, hoveredCoords, gridColor, labelColor, backgroundColor, gridThickness,
+  splitCols, splitRows, showCenterCoords, showScaleBar, onGridCropChange,
+  sliceNames, setSliceNames, selectedSliceIndex, setSelectedSliceIndex, isReadOnly = false,
+  imageZoom, setImageZoom, panOffset, setPanOffset, sliceImageSettings, onSliceImageSettingsChange,
+  clickedCoords, onCellClick, disablePanning = false, showReferencePoints = false, referenceColors,
+  imageRotation = 0, northOffset = 0, visibleSliceIndex = null, onSetNorthUp,
+  isRotationMode = false, onToggleRotationMode, onInteractiveRotation, compassLetters,
 }: ImageWorkspaceProps) {
   const containerRef = useRef<HTMLDivElement>(null);
-  const [scale, setScale] = useState(1);
-  const contentRef = useRef<HTMLDivElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [viewport, setViewport] = useState({ width: 800, height: 600 });
+  const [viewZoom, setViewZoom] = useState(1);
+  const [positionImage, setPositionImage] = useState(false);
+  const [isNavigating, setIsNavigating] = useState(false);
   const [editingSliceIndex, setEditingSliceIndex] = useState<number | null>(null);
-  const [showColorPicker, setShowColorPicker] = useState(false);
-  const [localReferenceColors, setLocalReferenceColors] = useState(referenceColors);
-  
-  // Sync local colors with props changes
-  useEffect(() => {
-    setLocalReferenceColors(referenceColors);
-  }, [referenceColors]);
-  
-  // Close color picker when clicking outside
-  useEffect(() => {
-    const handleClickOutside = (event: MouseEvent) => {
-      if (showColorPicker && !(event.target as Element)?.closest('.color-picker-container')) {
-        setShowColorPicker(false);
-      }
-    };
-    
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, [showColorPicker]);
-  const [isPanning, setIsPanning] = useState(false);
-  const [panStart, setPanStart] = useState({ x: 0, y: 0 });
-  const [lastTouchDistance, setLastTouchDistance] = useState<number | null>(null);
-  const [touchStartZoom, setTouchStartZoom] = useState<number>(1);
-  const { toast } = useToast();
-
-  // Drag and drop functionality for when no image is loaded
-  const { isDragOver, isCompressing, dragProps } = useDragDrop({
-    onFileUpload: onImageUpload || (() => {}),
-    acceptedTypes: ['image/*', 'application/pdf'],
-    maxFileSize: 8 * 1024 * 1024, // 8MB limit
-    onCompressionStart: () => {
-      toast({
-        title: 'Compressing Image',
-        description: 'Large image detected. Compressing to optimize size...',
-      });
-    },
-    onCompressionComplete: (result) => {
-      if (result.wasCompressed) {
-        const savedSpace = ((1 - result.compressionRatio) * 100).toFixed(1);
-        toast({
-          title: 'Image Compressed Successfully',
-          description: `File size reduced from ${formatFileSize(result.originalSize)} to ${formatFileSize(result.compressedSize)} (${savedSpace}% smaller)`,
-        });
-      }
-    },
-    onError: (error) => {
-      toast({
-        variant: 'destructive',
-        title: 'Upload Error',
-        description: error,
-      });
+  const gesture = useRef<{ pointers: Map<number, { x: number; y: number }>; x: number; y: number; scrollLeft: number; scrollTop: number; moved: boolean; distance: number; zoom: number }>({ pointers: new Map(), x: 0, y: 0, scrollLeft: 0, scrollTop: 0, moved: false, distance: 0, zoom: 1 });
+  const { dragProps, isDragOver } = useDragDrop({ onFileUpload: onImageUpload || (() => {}), acceptedTypes: ['image/*', 'application/pdf'] });
+  const cellPx = getCellSizePx(cellSize, unit, dpi);
+  const focus = visibleSliceIndex !== null && visibleSliceIndex >= 0 && visibleSliceIndex < splitCols * splitRows ? visibleSliceIndex : null;
+  const { layout, layoutError } = useMemo(() => {
+    if (!imageDimensions) return { layout: null, layoutError: null };
+    try {
+      return { layout: getMapLayout(imageDimensions, splitCols, splitRows, cellPx, focus !== null, gridOffset, focus ?? 0), layoutError: null };
+    } catch (error) {
+      return { layout: null, layoutError: error instanceof Error ? error.message : 'Kartet har for få gridruter for denne oppdelingen.' };
     }
-  });
-
-  const fitAndCenter = useCallback(() => {
-    if (!imageDimensions || !containerRef.current) {
-        return;
-    };
-    
-    // For shared maps (isReadOnly), don't auto-scale - let users scroll instead
-    if (isReadOnly) {
-        setScale(1);
-        return;
-    };
-    
-    const cellSizePx = unit === 'px' ? cellSize : (cellSize / 25.4) * dpi;
-    const labelSize = isReadOnly ? 0 : Math.min(25, cellSizePx * 0.4); // No labels on shared maps
-    const sliceSpacing = splitCols * splitRows > 1 ? 60 : 0; // Space between slices (increased for better separation)
-
-    // Calculate reference line space - only add if reference points are enabled
-    const referenceLineSpace = showReferencePoints ? 20 : 0; // Minimal space for reference lines
-    
-    // Calculate total content dimensions including all elements
-    const contentWidth = imageDimensions.width + 
-                        splitCols * labelSize + 
-                        ((splitCols - 1) * sliceSpacing) + 
-                        referenceLineSpace;
-    
-    const contentHeight = imageDimensions.height + 
-                         splitRows * labelSize + 
-                         ((splitRows - 1) * sliceSpacing) + 
-                         referenceLineSpace;
-    
-    const { offsetWidth: containerWidth, offsetHeight: containerHeight } = containerRef.current;
-    
-    // Use absolute minimal reserved space to maximize map size
-    const compassSpace = 20; // Minimal space for compass overlay
-    const scaleBarSpace = showScaleBar ? 20 : 0; // Minimal space for scale bar overlay
-    const topPadding = 4; // pt-1 = 4px top
-    const bottomPadding = 32; // pb-8 = 32px bottom
-    
-    const availableHeight = containerHeight - topPadding - bottomPadding;
-    const availableWidth = containerWidth - compassSpace;
-    
-    // Almost no additional padding to use maximum available space
-    const padding = 1;
-    const scaleX = (availableWidth - padding) / contentWidth;
-    const scaleY = (availableHeight - padding) / contentHeight;
-    const newScale = Math.min(scaleX, scaleY, 5); // Allow even more upscaling for maximum size
-    
-    setScale(newScale);
-  }, [imageDimensions, containerRef, splitCols, splitRows, cellSize, unit, dpi, isReadOnly, showScaleBar, showReferencePoints]);
-  
-  useEffect(() => {
-      fitAndCenter();
-  }, [imageDimensions, fitAndCenter, splitCols, splitRows, showReferencePoints, showScaleBar]);
+  }, [imageDimensions, splitCols, splitRows, cellPx, focus, gridOffset]);
+  const fitScale = layout ? Math.max(0.001, Math.min((viewport.width - 48) / layout.width, (viewport.height - 48) / layout.height, 1.5)) : 1;
+  const scale = fitScale * viewZoom;
+  const contentWidth = layout ? layout.width * scale : 0;
+  const contentHeight = layout ? layout.height * scale : 0;
+  const contentLeft = Math.max(24, (viewport.width - contentWidth) / 2);
+  const contentTop = Math.max(24, (viewport.height - contentHeight) / 2);
+  const activeIndex = focus ?? selectedSliceIndex;
+  const activeSettings = activeIndex !== null ? sliceImageSettings?.[activeIndex] : undefined;
+  const effectiveRotation = activeSettings?.rotation ?? imageRotation;
 
   useEffect(() => {
-    const container = containerRef.current;
-    if (!container) return;
-    const resizeObserver = new ResizeObserver(() => fitAndCenter());
-    resizeObserver.observe(container);
-    return () => resizeObserver.disconnect();
-  }, [fitAndCenter, containerRef]);
+    const node = containerRef.current;
+    if (!node) return;
+    const observer = new ResizeObserver(([entry]) => setViewport({ width: entry.contentRect.width, height: entry.contentRect.height }));
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
 
-  const handleSliceClick = (index: number) => {
-    if (isReadOnly || splitCols * splitRows <= 1) return;
-    setSelectedSliceIndex(index);
-    setEditingSliceIndex(null); // Exit edit mode when selecting another slice
+  // Viewing a different sheet starts with a useful overview; saved image transforms stay intact.
+  useEffect(() => {
+    setViewZoom(1);
+    setEditingSliceIndex(null);
+    containerRef.current?.scrollTo({ left: 0, top: 0 });
+  }, [imageSrc, splitCols, splitRows, focus]);
+
+  const setViewZoomAt = useCallback((requestedZoom: number, point?: { x: number; y: number }) => {
+    const node = containerRef.current;
+    if (!node || !layout) return;
+    const zoom = Math.max(0.25, Math.min(128, requestedZoom));
+    const nextScale = fitScale * zoom;
+    const anchor = point || { x: viewport.width / 2, y: viewport.height / 2 };
+    const x = (node.scrollLeft + anchor.x - contentLeft) / scale;
+    const y = (node.scrollTop + anchor.y - contentTop) / scale;
+    const nextLeft = Math.max(24, (viewport.width - layout.width * nextScale) / 2);
+    const nextTop = Math.max(24, (viewport.height - layout.height * nextScale) / 2);
+    setViewZoom(zoom);
+    requestAnimationFrame(() => node.scrollTo({ left: nextLeft + x * nextScale - anchor.x, top: nextTop + y * nextScale - anchor.y }));
+  }, [layout, fitScale, scale, viewport, contentLeft, contentTop]);
+
+  // React's wheel listener may be passive. An explicit non-passive listener makes trackpad zoom reliable.
+  useEffect(() => {
+    const node = containerRef.current;
+    if (!node) return;
+    const onWheel = (event: WheelEvent) => {
+      if (!event.ctrlKey && !event.metaKey) return;
+      event.preventDefault();
+      const rect = node.getBoundingClientRect();
+      setViewZoomAt(viewZoom * Math.exp(-event.deltaY * 0.003), { x: event.clientX - rect.left, y: event.clientY - rect.top });
+    };
+    node.addEventListener('wheel', onWheel, { passive: false });
+    return () => node.removeEventListener('wheel', onWheel);
+  }, [setViewZoomAt, viewZoom]);
+
+  function fitView() {
+    setViewZoom(1);
+    containerRef.current?.scrollTo({ left: 0, top: 0 });
   }
 
-  const handleStartEditing = (index: number) => {
-    if (isReadOnly || splitCols * splitRows <= 1) return;
-    setEditingSliceIndex(index);
-  };
-
-  const handleSliceNameChange = (index: number, newName: string) => {
-    if (isReadOnly) return;
-    const newSliceNames = [...sliceNames];
-    newSliceNames[index] = newName;
-    setSliceNames(newSliceNames);
-    setEditingSliceIndex(null); // Exit edit mode after change
-  };
-
-
-  const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (isPanning) {
-      const dx = e.clientX - panStart.x;
-      const dy = e.clientY - panStart.y;
-      
-      if (isReadOnly) {
-        // For delte kart: pan hele kartet ved å justere transform origin
-        if (contentRef.current) {
-          const currentTransform = contentRef.current.style.transform;
-          const translateMatch = currentTransform.match(/translate\(([^,]+),\s*([^)]+)\)/);
-          const currentX = translateMatch ? parseFloat(translateMatch[1]) : 0;
-          const currentY = translateMatch ? parseFloat(translateMatch[2]) : 0;
-          
-          const newX = currentX + dx;
-          const newY = currentY + dy;
-          
-          contentRef.current.style.transform = `scale(${scale}) translate(${newX}px, ${newY}px)`;
-        }
-      } else {
-        // For editor: bruk panOffset
-        setPanOffset(prev => {
-          const newX = prev.x + dx;
-          const newY = prev.y + dy;
-          return { x: newX, y: newY };
-        });
-      }
-      setPanStart({ x: e.clientX, y: e.clientY });
-      return;
+  function finishNavigation(event: React.PointerEvent<HTMLDivElement>) {
+    const current = gesture.current;
+    current.pointers.delete(event.pointerId);
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+    if (current.pointers.size === 0) setIsNavigating(false);
+    else {
+      const point = [...current.pointers.values()][0];
+      current.x = point.x; current.y = point.y;
+      current.scrollLeft = event.currentTarget.scrollLeft; current.scrollTop = event.currentTarget.scrollTop;
+      current.distance = 0;
     }
+  }
 
-    if (!contentRef.current || !imageDimensions || !containerRef.current) {
-      onHover(null);
-      return;
-    }
-    const containerRect = containerRef.current.getBoundingClientRect();
-    const contentRect = contentRef.current.getBoundingClientRect();
-    
-    const mouseX = e.clientX - contentRect.left;
-    const mouseY = e.clientY - contentRect.top;
-
-    const cellSizePx = unit === "px" ? cellSize : (cellSize / 25.4) * dpi;
-    if (cellSizePx <= 0) {
-      onHover(null);
-      return;
-    }
-    const labelSize = isReadOnly ? 0 : Math.min(25, cellSizePx * 0.4);
-
-    const mouseXInContent = mouseX / scale;
-    const mouseYInContent = mouseY / scale;
-
-    const sliceWidth = imageDimensions.width / splitCols;
-    const sliceHeight = imageDimensions.height / splitRows;
-    const sliceSpacing = splitCols * splitRows > 1 ? 60 : 0; // Space between slices (increased for better separation)
-
-    const sliceCol = Math.floor(mouseXInContent / (sliceWidth + labelSize + sliceSpacing));
-    const sliceRow = Math.floor(mouseYInContent / (sliceHeight + labelSize + sliceSpacing));
-    
-    const xInSlice = (mouseXInContent % (sliceWidth + labelSize + sliceSpacing)) - labelSize;
-    const yInSlice = (mouseYInContent % (sliceHeight + labelSize + sliceSpacing)) - labelSize;
-    
-    if (xInSlice < 0 || yInSlice < 0) {
-        onHover(null);
-        return;
-    }
-
-    const imageX = sliceCol * sliceWidth + xInSlice;
-    const imageY = sliceRow * sliceHeight + yInSlice;
-
-    const gridMouseX = (imageX - panOffset.x) / imageZoom - gridOffset.x;
-    const gridMouseY = (imageY - panOffset.y) / imageZoom - gridOffset.y;
-    
-    if (gridMouseX < 0 || gridMouseY < 0 || imageX > imageDimensions.width || imageY > imageDimensions.height) {
-      onHover(null);
-      return;
-    }
-
-    const colIndex = Math.floor(gridMouseX / cellSizePx);
-    const rowIndex = Math.floor(gridMouseY / cellSizePx);
-
-    const totalCols = Math.floor((imageDimensions.width - gridOffset.x) / cellSizePx);
-
-    if (colIndex >= 0 && colIndex < totalCols + 1 && rowIndex >= 0) {
-      const col = getColumnLabel(colIndex);
-      const row = rowIndex + 1;
-      onHover({ col, row });
-    } else {
-      onHover(null);
-    }
-  };
-  
-  const handleMouseLeave = () => {
-    onHover(null);
-    setIsPanning(false);
-  };
-  
-  // Function to deselect slice when clicking on background (not on any slice)
-  const handleBackgroundClick = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
-    // Only deselect if clicking directly on the background container
-    if (e.target === e.currentTarget) {
-      setSelectedSliceIndex(null);
-      setEditingSliceIndex(null);
-    }
-  }, [setSelectedSliceIndex]);
-
-  const handleMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
-    // Ingen panning for delte kart siden de ikke kan zoome
-    if (!disablePanning && e.button === 0 && !isReadOnly && imageZoom > 1) { // Left mouse button and zoomed in
-        setIsPanning(true);
-        setPanStart({ x: e.clientX, y: e.clientY });
-        e.preventDefault();
-    }
-  };
-
-  useEffect(() => {
-    if (disablePanning) {
-      setIsPanning(false);
-    }
-  }, [disablePanning]);
-  const handleMouseUp = () => {
-    setIsPanning(false);
-  };
-
-  const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
-    if (e.ctrlKey || e.metaKey) {
-      e.preventDefault();
-      // Ingen zoom for delte kart (isReadOnly)
-      if (!isReadOnly) {
-        const delta = e.deltaY > 0 ? -0.1 : 0.1;
-        setImageZoom(prev => Math.max(0.1, Math.min(5, prev + delta)));
-      }
-    }
-  };
-
-  // Touch event handlers for mobile support
-  const getTouchDistance = (touches: React.TouchList) => {
-    if (touches.length < 2) return null;
-    const touch1 = touches[0];
-    const touch2 = touches[1];
-    return Math.sqrt(
-      Math.pow(touch2.clientX - touch1.clientX, 2) + 
-      Math.pow(touch2.clientY - touch1.clientY, 2)
-    );
-  };
-
-  const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
-    if (disablePanning) return;
-    
-    if (e.touches.length === 1) {
-      // Single touch - start panning
-      if (!isReadOnly && imageZoom > 1) {
-        setIsPanning(true);
-        setPanStart({ x: e.touches[0].clientX, y: e.touches[0].clientY });
-      }
-    } else if (e.touches.length === 2 && !isReadOnly) {
-      // Two finger touch - start pinch zoom
-      const distance = getTouchDistance(e.touches);
-      if (distance) {
-        setLastTouchDistance(distance);
-        setTouchStartZoom(imageZoom);
-      }
-      setIsPanning(false);
-    }
-    e.preventDefault();
-  };
-
-  const handleTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
-    if (disablePanning) return;
-    
-    if (e.touches.length === 1 && isPanning) {
-      // Single touch panning
-      const dx = e.touches[0].clientX - panStart.x;
-      const dy = e.touches[0].clientY - panStart.y;
-      
-      if (isReadOnly) {
-        // For shared maps: pan the entire map
-        if (contentRef.current) {
-          const currentTransform = contentRef.current.style.transform;
-          const translateMatch = currentTransform.match(/translate\(([^,]+),\s*([^)]+)\)/);
-          const currentX = translateMatch ? parseFloat(translateMatch[1]) : 0;
-          const currentY = translateMatch ? parseFloat(translateMatch[2]) : 0;
-          
-          const newX = currentX + dx;
-          const newY = currentY + dy;
-          
-          contentRef.current.style.transform = `scale(${scale}) translate(${newX}px, ${newY}px)`;
-        }
-      } else {
-        // For editor: use panOffset
-        setPanOffset(prev => {
-          const newX = prev.x + dx;
-          const newY = prev.y + dy;
-          return { x: newX, y: newY };
-        });
-      }
-      setPanStart({ x: e.touches[0].clientX, y: e.touches[0].clientY });
-    } else if (e.touches.length === 2 && !isReadOnly && lastTouchDistance) {
-      // Two finger pinch zoom
-      const distance = getTouchDistance(e.touches);
-      if (distance) {
-        const scale = distance / lastTouchDistance;
-        const newZoom = Math.max(0.1, Math.min(5, touchStartZoom * scale));
-        setImageZoom(newZoom);
-      }
-    }
-    e.preventDefault();
-  };
-
-  const handleTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
-    if (e.touches.length === 0) {
-      setIsPanning(false);
-      setLastTouchDistance(null);
-    } else if (e.touches.length === 1) {
-      // One finger left, stop zoom but continue panning if needed
-      setLastTouchDistance(null);
-      if (!isReadOnly && imageZoom > 1) {
-        setIsPanning(true);
-        setPanStart({ x: e.touches[0].clientX, y: e.touches[0].clientY });
-      }
-    }
-  };
   return (
-    <div className="h-full w-full flex flex-col relative">
-      {/* Main content area - positioned towards top with minimal top padding, normal bottom padding */}
-      <div className="flex-1 relative overflow-hidden flex items-center justify-center pt-1 pb-8">
-        {/* Image workspace - professional centered layout */}
+    <div className="relative flex h-full min-h-0 w-full flex-col bg-slate-100/70 dark:bg-slate-950/30">
+      {imageSrc && <div className="z-20 flex min-h-12 flex-wrap items-center justify-between gap-2 border-b bg-background/95 px-3 py-2" data-testid="map-workspace-toolbar" onClick={(event) => event.stopPropagation()}>
+        <div className="flex items-center gap-1">
+          <span className="mr-1 text-xs font-medium text-muted-foreground">Visning</span>
+          <Button type="button" variant="ghost" size="icon" className="h-8 w-8" title="Zoom ut i visningen" aria-label="Zoom ut i visningen" onClick={() => setViewZoomAt(viewZoom / 1.25)}><ZoomOut className="h-4 w-4" /></Button>
+          <button type="button" className="min-w-12 rounded px-1 py-2 text-xs tabular-nums hover:bg-muted" title="Vis i 100 prosent" onClick={() => setViewZoomAt(1 / fitScale)}>{Math.round(scale * 100)} %</button>
+          <Button type="button" variant="ghost" size="icon" className="h-8 w-8" title="Zoom inn i visningen" aria-label="Zoom inn i visningen" onClick={() => setViewZoomAt(viewZoom * 1.25)}><ZoomIn className="h-4 w-4" /></Button>
+          <Button type="button" variant="outline" size="sm" className="h-8 gap-1.5" onClick={fitView}><Maximize2 className="h-3.5 w-3.5" />Tilpass visning</Button>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+        {!isReadOnly && <div className="flex rounded-lg border p-0.5" role="group" aria-label="Kartverktøy">
+          <Button type="button" variant={!positionImage ? 'secondary' : 'ghost'} size="sm" className="h-8 gap-1.5" aria-pressed={!positionImage} onClick={() => setPositionImage(false)}><Hand className="h-3.5 w-3.5" />Se kart</Button>
+          <Button type="button" variant={positionImage ? 'default' : 'ghost'} size="sm" className="h-8 gap-1.5" aria-pressed={positionImage} onClick={() => setPositionImage(true)}><Move className="h-3.5 w-3.5" />Flytt kart</Button>
+        </div>}
+        <CompassOverlay rotation={effectiveRotation} northOffset={northOffset} onSetNorthUp={!isReadOnly ? onSetNorthUp : undefined} />
+        </div>
+      </div>}
+      <div className="relative min-h-0 flex-1">
         <div
           ref={containerRef}
-          className={cn("relative max-w-full max-h-full", 
-            isReadOnly ? "shared-map-container scrollbar-thin scrollbar-thumb-gray-400 scrollbar-track-transparent overflow-auto" : "flex items-center justify-center",
-            disablePanning ? '' : (isPanning ? 'cursor-grabbing' : (isReadOnly ? '' : (imageZoom > 1 ? 'cursor-grab' : ''))),
-            // Add drag and drop styling when no image is loaded
-            !imageSrc && onImageUpload && isDragOver ? 'bg-primary/5' : ''
-          )}
-          style={{}}
-          // Add drag and drop events when no image is loaded
+          className={cn('absolute inset-0 overflow-auto overscroll-contain outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring', isNavigating && 'cursor-grabbing')}
+          tabIndex={imageSrc ? 0 : undefined}
+          role="region"
+          aria-label="Kartarbeidsflate. Dra for å navigere. Bruk pluss og minus for visningszoom."
+          style={{ touchAction: imageSrc ? 'none' : 'auto' }}
           {...(!imageSrc && onImageUpload ? dragProps : {})}
-          onMouseMove={disablePanning ? undefined : handleMouseMove}
-          onMouseLeave={disablePanning ? undefined : handleMouseLeave}
-          onMouseDown={disablePanning ? undefined : handleMouseDown}
-          onMouseUp={disablePanning ? undefined : handleMouseUp}
-          onWheel={handleWheel}
-          onTouchStart={disablePanning ? undefined : handleTouchStart}
-          onTouchMove={disablePanning ? undefined : handleTouchMove}
-          onTouchEnd={disablePanning ? undefined : handleTouchEnd}
+          onKeyDown={(event) => {
+            if (event.target !== event.currentTarget) return;
+            if (event.key === '+' || event.key === '=') { event.preventDefault(); setViewZoomAt(viewZoom * 1.25); }
+            if (event.key === '-') { event.preventDefault(); setViewZoomAt(viewZoom / 1.25); }
+            if (event.key === 'Home') { event.preventDefault(); fitView(); }
+            if (event.key === 'Escape') { setPositionImage(false); setSelectedSliceIndex(null); }
+          }}
+          onPointerDown={(event) => {
+            if (!imageSrc || event.button !== 0 || isRotationMode || disablePanning || (event.target as Element).closest('button,input')) return;
+            const current = gesture.current;
+            current.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+            if (current.pointers.size === 1) {
+              current.x = event.clientX; current.y = event.clientY;
+              current.scrollLeft = event.currentTarget.scrollLeft; current.scrollTop = event.currentTarget.scrollTop;
+              current.moved = false;
+            } else if (current.pointers.size === 2) {
+              const points = [...current.pointers.values()];
+              current.distance = Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y);
+              current.zoom = viewZoom;
+            }
+          }}
+          onPointerMove={(event) => {
+            const current = gesture.current;
+            if (!current.pointers.has(event.pointerId)) return;
+            current.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+            if (current.pointers.size >= 2 && current.distance > 0) {
+              event.preventDefault(); current.moved = true;
+              const points = [...current.pointers.values()];
+              const distance = Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y);
+              const rect = event.currentTarget.getBoundingClientRect();
+              setViewZoomAt(current.zoom * distance / current.distance, { x: (points[0].x + points[1].x) / 2 - rect.left, y: (points[0].y + points[1].y) / 2 - rect.top });
+              return;
+            }
+            const dx = event.clientX - current.x;
+            const dy = event.clientY - current.y;
+            if (Math.hypot(dx, dy) > 3) { current.moved = true; setIsNavigating(true); event.currentTarget.setPointerCapture(event.pointerId); }
+            if (current.moved) {
+              event.preventDefault();
+              event.currentTarget.scrollLeft = current.scrollLeft - dx;
+              event.currentTarget.scrollTop = current.scrollTop - dy;
+            }
+          }}
+          onPointerUp={finishNavigation}
+          onPointerCancel={finishNavigation}
+          onClickCapture={(event) => { if (gesture.current.moved) { event.stopPropagation(); gesture.current.moved = false; } }}
         >
-          <div 
-            ref={contentRef} 
-            className={isReadOnly ? "shared-map-content" : ""}
-            style={{
-              transform: isReadOnly ? 'scale(1)' : `scale(${scale})`
-            }}
-            onClick={handleBackgroundClick}
-          >
-            {imageSrc && imageDimensions ? (
-                <>
-                  <GridDisplayContainer
-                      imageSrc={imageSrc}
-                      imageDimensions={imageDimensions}
-                      imageRef={imageRef}
-                      onImageLoad={onImageLoad}
-                      cellSize={cellSize}
-                      unit={unit}
-                      dpi={dpi}
-                      gridOffset={gridOffset}
-                      onHover={onHover}
-                      hoveredCoords={hoveredCoords}
-                      clickedCoords={clickedCoords}
-                      onCellClick={onCellClick}
-                      gridColor={gridColor}
-                      labelColor={labelColor}
-                      backgroundColor={backgroundColor}
-                      gridThickness={gridThickness}
-                      containerRef={containerRef}
-                      splitCols={splitCols}
-                      splitRows={splitRows}
-                      showCenterCoords={showCenterCoords}
-                      onGridCropChange={onGridCropChange}
-                      sliceNames={sliceNames}
-                      onSliceNameChange={handleSliceNameChange}
-                      selectedSliceIndex={selectedSliceIndex}
-                      onSliceClick={handleSliceClick}
-                      editingSliceIndex={editingSliceIndex}
-                      onStartEditing={handleStartEditing}
-                      isReadOnly={isReadOnly}
-                      imageZoom={imageZoom}
-                      panOffset={panOffset}
-                      sliceImageSettings={sliceImageSettings}
-                      onSliceImageSettingsChange={onSliceImageSettingsChange}
-                      showReferencePoints={showReferencePoints}
-                      referenceColors={localReferenceColors}
-                      imageRotation={imageRotation}
-                      isRotationMode={isRotationMode}
-                      compassLetters={compassLetters}
-                  />
-                  
-                  {/* Reference Points are now handled entirely by ImageGridDisplay */}
-                </>
-            ) : imageSrc ? (
-                <div className="relative">
-                    <Image
-                        ref={imageRef}
-                        src={imageSrc || ''}
-                        alt="Uploaded map"
-                        width={500}
-                        height={500}
-                        className="max-w-none hidden"
-                        priority
-                        onLoad={(e) => {
-                            const img = e.target as HTMLImageElement;
-                            onImageLoad({
-                                width: img.width,
-                                height: img.height,
-                            });
-                        }}
-                    />
-                </div>
-            ) : (
-              <div 
-                {...(onImageUpload ? dragProps : {})}
-                className={cn(
-                  "text-center text-muted-foreground p-8 border-2 border-dashed rounded-xl transition-colors relative max-w-md mx-auto",
-                  onImageUpload && isDragOver 
-                    ? "border-primary bg-primary/5 border-solid" 
-                    : "border-muted-foreground/30",
-                  onImageUpload ? "cursor-pointer hover:border-muted-foreground/50" : ""
-                )}
-              >
-                <UploadCloud className={cn("mx-auto h-12 w-12", isDragOver && "text-primary")} />
-                <h3 className={cn("mt-4 text-lg font-medium", isDragOver && "text-primary")}>
-                  {isDragOver ? "Drop your file here" : "Upload an Image"}
-                </h3>
-                <p className={cn("mt-1 text-sm", isDragOver && "text-primary")}>
-                  {isDragOver 
-                    ? "Release to upload your image or PDF" 
-                    : onImageUpload 
-                      ? "Drag and drop an image or PDF file anywhere on this area, or click the 'Upload Image' button to get started. Large images will be compressed automatically."
-                      : "Click the 'Upload Image' button to get started."
-                  }
-                </p>
-                {onImageUpload && isDragOver && (
-                  <div className="absolute inset-0 flex items-center justify-center bg-primary/10 rounded-xl border-2 border-primary border-dashed">
-                    <div className="text-center">
-                      <UploadCloud className="mx-auto h-16 w-16 text-primary mb-4" />
-                      <p className="text-lg font-medium text-primary">Drop file here to upload</p>
-                    </div>
-                  </div>
-                )}
+          {imageSrc && layout && imageDimensions ? (
+            <div className="relative" style={{ width: Math.max(viewport.width, contentWidth + 48), height: Math.max(viewport.height, contentHeight + 48) }}>
+              <div style={{ position: 'absolute', left: contentLeft, top: contentTop, transform: `scale(${scale})`, transformOrigin: 'top left' }}>
+                <GridDisplayContainer
+                  imageSrc={imageSrc} imageDimensions={imageDimensions} imageRef={imageRef} onImageLoad={onImageLoad}
+                  cellSize={cellSize} unit={unit} dpi={dpi} gridOffset={gridOffset} onHover={onHover} hoveredCoords={hoveredCoords}
+                  clickedCoords={clickedCoords} onCellClick={onCellClick} gridColor={gridColor} labelColor={labelColor}
+                  backgroundColor={backgroundColor} gridThickness={gridThickness} containerRef={containerRef}
+                  splitCols={splitCols} splitRows={splitRows} showCenterCoords={showCenterCoords} onGridCropChange={onGridCropChange}
+                  sliceNames={sliceNames} onSliceNameChange={(index, name) => { if (!isReadOnly) { setSliceNames((names) => names.map((old, i) => i === index ? name : old)); setEditingSliceIndex(null); } }}
+                  selectedSliceIndex={selectedSliceIndex} onSliceClick={(index) => { if (splitCols * splitRows > 1) setSelectedSliceIndex(index); setEditingSliceIndex(null); }}
+                  editingSliceIndex={editingSliceIndex} onStartEditing={(index) => !isReadOnly && setEditingSliceIndex(index)}
+                  isReadOnly={isReadOnly} imageZoom={imageZoom} panOffset={panOffset} sliceImageSettings={sliceImageSettings}
+                  onSliceImageSettingsChange={onSliceImageSettingsChange}
+                  onImageSettingsChange={(settings) => { if (isReadOnly) return; if (settings.panOffset) setPanOffset(settings.panOffset); if (settings.zoom !== undefined) setImageZoom(settings.zoom); }}
+                  canPositionImage={positionImage && !disablePanning} displayScale={scale} visibleSliceIndex={focus}
+                  showReferencePoints={showReferencePoints} referenceColors={referenceColors} imageRotation={imageRotation} northOffset={northOffset}
+                  isRotationMode={isRotationMode} compassLetters={compassLetters}
+                />
               </div>
-            )}
-        </div>
-
-        {/* Full-screen drag overlay when dragging over the entire area */}
-        {!imageSrc && onImageUpload && isDragOver && (
-          <div className="absolute inset-0 bg-primary/10 border-4 border-primary border-dashed flex items-center justify-center z-50 pointer-events-none">
-            <div className="text-center">
-              <UploadCloud className="mx-auto h-24 w-24 text-primary mb-4" />
-              <h2 className="text-2xl font-bold text-primary mb-2">Drop your file anywhere</h2>
-              <p className="text-lg text-primary">Release to upload your image or PDF</p>
             </div>
-          </div>
-        )}
-
+          ) : imageSrc && layoutError ? (
+            <div className="grid h-full place-content-center gap-3 p-6 text-center" role="alert">
+              <h2 className="text-lg font-semibold">Tilpass oppdelingen til rutenettet</h2>
+              <p className="max-w-md text-sm text-muted-foreground">{layoutError}</p>
+              <p className="max-w-md text-sm text-muted-foreground">{isReadOnly ? 'Karteieren må velge færre kartdeler eller mindre gridruter og lagre kartet på nytt.' : 'Velg færre kartdeler eller mindre gridruter i innstillingene. Hver gridrute må tilhøre én kartdel.'}</p>
+            </div>
+          ) : imageSrc ? (
+            <div className="flex min-h-64 items-center justify-center text-sm text-muted-foreground">
+              Leser kartet …
+              {/* Use natural dimensions, not the element's layout width, when opening an image. */}
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img ref={imageRef} src={imageSrc} alt="" className="hidden" onLoad={(event) => onImageLoad({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })} />
+            </div>
+          ) : <div className="flex min-h-full items-center justify-center p-6">
+            <div className={cn('max-w-lg rounded-2xl border-2 border-dashed bg-background p-10 text-center', isDragOver ? 'border-primary bg-primary/5' : 'border-border')}>
+              <UploadCloud className="mx-auto mb-4 h-10 w-10 text-primary" />
+              <h2 className="text-xl font-semibold">Start med kartgrunnlaget</h2>
+              <p className="mb-6 mt-2 text-sm text-muted-foreground">Dra inn et kart eller en plantegning. Du kan bruke PNG, JPG, WebP eller PDF.</p>
+              {onImageUpload && <><input ref={fileInputRef} type="file" accept="image/*,application/pdf" className="hidden" onChange={(event) => { if (event.currentTarget.files?.[0]) onImageUpload(event.currentTarget.files[0]); event.currentTarget.value = ''; }} /><Button onClick={() => fileInputRef.current?.click()}>Velg kartfil</Button></>}
+            </div>
+          </div>}
         </div>
+        {imageSrc && <InteractiveRotationOverlay isActive={isRotationMode && !isReadOnly} currentRotation={effectiveRotation} onRotationChange={onInteractiveRotation || (() => {})} containerRef={containerRef} onClose={onToggleRotationMode} />}
       </div>
-      
-      {/* Compass Overlay - Only show if image is loaded and not in rotation mode */}
-      {imageSrc && !isRotationMode && (
-        <CompassOverlay 
-          rotation={selectedSliceIndex !== null && sliceImageSettings?.[selectedSliceIndex]?.rotation !== undefined 
-            ? sliceImageSettings[selectedSliceIndex].rotation 
-            : imageRotation
-          } 
-          onSetNorthUp={onSetNorthUp}
-        />
-      )}
-      
-      {/* Interactive Rotation Overlay - Only show in rotation mode */}
-      {imageSrc && (
-        <InteractiveRotationOverlay
-          isActive={isRotationMode}
-          currentRotation={selectedSliceIndex !== null && sliceImageSettings?.[selectedSliceIndex]?.rotation !== undefined 
-            ? sliceImageSettings[selectedSliceIndex].rotation 
-            : imageRotation
-          }
-          onRotationChange={onInteractiveRotation || (() => {})}
-          containerRef={containerRef}
-        />
-      )}
-      
-      {/* Compass Letters Overlay - Only show when not using map splitting */}
-      {imageSrc && splitCols * splitRows === 1 && (
-        <CompassLettersOverlay
-          compassLetters={compassLetters}
-          showReferencePoints={showReferencePoints}
-          containerRef={containerRef}
-        />
-      )}
-      
-      {/* Scale Bar - Only show if enabled */}
-      {imageSrc && showScaleBar && (
-        <div className="absolute bottom-4 left-4 bg-background/95 backdrop-blur-sm border border-border/50 rounded-lg p-2 shadow-lg">
-          <ScaleBar 
-            scale={imageZoom}
-            cellSize={cellSize}
-            unit={unit}
-            dpi={dpi}
-            color={gridColor}
-          />
-        </div>
-      )}
+      {imageSrc && <div className="flex min-h-9 flex-wrap items-center justify-between gap-2 border-t bg-background px-3 py-2 text-xs text-muted-foreground" aria-live="polite">
+        <span>{positionImage && !isReadOnly ? 'Dra kartgrunnlaget på kartdelen du vil justere.' : 'Dra for å navigere · Ctrl/⌘ + rullehjul for visningszoom'}</span>
+        <span className="flex items-center gap-3">{showScaleBar && <span>1 rute = {Number(cellPx.toFixed(1))} bildepiksler</span>}{clickedCoords && <strong className="text-foreground">Rute {clickedCoords.col}{clickedCoords.row}</strong>}{activeIndex !== null && <span>{sliceNames[activeIndex] || `Kartdel ${activeIndex + 1}`}</span>}</span>
+      </div>}
     </div>
   );
 }

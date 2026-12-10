@@ -6,12 +6,14 @@
     "node": ">=20.19.0"
   },
   "scripts": {
-    "dev": "next dev",
+    "dev": "next dev --webpack",
     "build": "prisma generate && NODE_ENV=production next build --webpack",
     "start": "next start",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
-    "postinstall": "prisma generate"
+    "postinstall": "prisma generate",
+    "test": "node --test tests/*.test.mjs",
+    "test:browser": "node tests/map-picker.browser.cjs && node tests/editor.browser.cjs"
   },
   "dependencies": {
     "@azure/msal-browser": "^4.26.0",
@@ -85,6 +87,7 @@
     "dotenv-cli": "^11.0.0",
     "eslint": "^9.39.5",
     "eslint-config-next": "^16.3.0",
+    "playwright": "^1.65.2",
     "postcss": "^8",
     "tailwindcss": "^3.4.1",
     "typescript": "^5"

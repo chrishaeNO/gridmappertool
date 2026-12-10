@@ -1,13 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { getUserFromRequest } from '@/lib/auth';
-import { gridMapSchema } from '@/lib/validation';
+import { gridMapUpdateSchema } from '@/lib/validation';
 import { verifyMapAccessToken } from '@/lib/map-access';
-import { z } from 'zod';
+import { Prisma } from '@/generated/prisma';
 
-const gridMapUpdateSchema = gridMapSchema.extend({
-  accessCode: z.string().nullable().optional(),
-}).partial();
+const privateHeaders = { 'Cache-Control': 'private, no-store' };
 
 export async function GET(
   request: NextRequest,
@@ -36,14 +34,14 @@ export async function GET(
     }
 
     const accessCookie = request.cookies.get(`grid-map-access-${id}`)?.value;
-    const hasAccess = Boolean(accessCookie && verifyMapAccessToken(accessCookie, id));
+    const hasAccess = Boolean(accessCookie && gridMap.accessCode && verifyMapAccessToken(accessCookie, id, gridMap.accessCode));
     const isOwner = Boolean(user && gridMap.userId === user.id);
     if (!isOwner && gridMap.accessCode && !hasAccess) {
       return NextResponse.json({
         id: gridMap.id,
         shared: true,
         requiresAccessCode: true,
-      });
+      }, { headers: privateHeaders });
     }
 
     return NextResponse.json(
@@ -53,7 +51,8 @@ export async function GET(
             ...gridMap,
             accessCode: null,
             requiresAccessCode: false,
-          }
+          },
+      { headers: privateHeaders }
     );
   } catch (error) {
     console.error('Error fetching grid map:', error);
@@ -78,7 +77,7 @@ export async function PUT(
       );
     }
 
-    const mapData = await request.json();
+    const mapData = await request.json().catch(() => null);
     const validationResult = gridMapUpdateSchema.safeParse(mapData);
     if (!validationResult.success) {
       return NextResponse.json(
@@ -99,14 +98,18 @@ export async function PUT(
       );
     }
 
-    const processedData = { ...validationResult.data };
+    const { mapSource, ...settings } = validationResult.data;
+    const processedData = {
+      ...settings,
+      ...(mapSource !== undefined && { mapSource: mapSource === null ? Prisma.DbNull : mapSource }),
+    };
 
     const updatedMap = await prisma.gridMap.update({
-      where: { id },
+      where: { id, userId: user.id },
       data: processedData
     });
 
-    return NextResponse.json(updatedMap);
+    return NextResponse.json(updatedMap, { headers: privateHeaders });
   } catch (error) {
     console.error('Error updating grid map:', error instanceof Error ? error.message : error);
     return NextResponse.json(
@@ -115,6 +118,9 @@ export async function PUT(
     );
   }
 }
+
+// PUT remains supported for existing clients; both methods update only supplied fields.
+export const PATCH = PUT;
 
 export async function DELETE(
   request: NextRequest,
