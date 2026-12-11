@@ -363,7 +363,7 @@ function twoPagePdf() {
   const centerLabels = await page.getByTestId('sheet-map-4').locator('text').allTextContents();
   assert.ok(centerLabels.includes('L11'), 'full cells retain center coordinates');
   assert.equal(centerLabels.includes('K11'), false, 'column K belongs to the preceding aligned sheet');
-  assert.equal(centerLabels.includes('Q21'), false, 'thin partial final row does not overflow text');
+  assert.equal(centerLabels.includes('Q21'), false, 'row 21 is outside the cropped full-cell grid');
   await page.getByLabel('Kartnavn', { exact: true }).evaluate(input => { input.closest('.overflow-y-auto').scrollTop = 0; });
   await page.getByRole('button', { name: 'Tilpass visning', exact: true }).click();
   await screenshot(page, 'gridmapper-six-sheets.png');

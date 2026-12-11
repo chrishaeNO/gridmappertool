@@ -77,21 +77,19 @@ function assertAxisLabelsDoNotOverlap(sheets) {
 function assertSheetNumbering(sheets, map, { complete = true } = {}) {
   const cell = map.unit === 'mm' ? map.cellSize * map.dpi / 25.4 : map.cellSize;
   const offset = map.gridOffset || { x: 0, y: 0 };
-  const first = (start, shift) => Math.max(0, Math.floor((start - shift) / cell + 1e-9));
-  const last = (end, shift) => Math.ceil((end - shift) / cell - 1e-9) - 1;
+  const first = (start, shift) => Math.max(0, Math.ceil((start - shift) / cell - 1e-9));
+  const last = (end, shift) => Math.floor((end - shift) / cell + 1e-9) - 1;
   for (const sheet of sheets) {
     close(sheet.width, sheet.viewBox.width, 'metadata width agrees with the actual clip');
     close(sheet.height, sheet.viewBox.height, 'metadata height agrees with the actual clip');
     assert.ok(sheet.width > 0 && sheet.height > 0);
     sheet.rowIds = range(first(sheet.y, offset.y), last(sheet.y + sheet.height, offset.y));
     sheet.columnIds = range(first(sheet.x, offset.x), last(sheet.x + sheet.width, offset.x));
-    for (const [shown, all, end, shift] of [[sheet.rows, sheet.rowIds, sheet.y + sheet.height, offset.y], [sheet.columns, sheet.columnIds, sheet.x + sheet.width, offset.x]]) {
-      const finalCellIsPartial = end < shift + (all.at(-1) + 1) * cell - 1e-8;
-      // A tiny real outer fragment can keep its cell without fitting a readable
-      // axis label. Internal cuts must still preserve every consecutive label.
-      const expected = finalCellIsPartial && shown.length === all.length - 1 ? all.slice(0, -1) : all;
-      assert.deepEqual(shown, expected, `sheet ${sheet.index}: visible axes keep true consecutive IDs, with no phantom edge label`);
+    for (const [shown, all] of [[sheet.rows, sheet.rowIds], [sheet.columns, sheet.columnIds]]) {
+      assert.deepEqual(shown, all, `sheet ${sheet.index}: visible axes contain only complete consecutive cells`);
     }
+    close(sheet.width / cell, Math.round(sheet.width / cell), 'sheet width is an exact number of full cells');
+    close(sheet.height / cell, Math.round(sheet.height / cell), 'sheet height is an exact number of full cells');
     assert.deepEqual(sheet.rows, sheet.labels.filter(label => label.side === 'right').map(label => label.index));
     assert.deepEqual(sheet.columns, sheet.labels.filter(label => label.side === 'bottom').map(label => label.index));
     for (const label of sheet.labels) assert.equal(label.text, label.axis === 'row' ? String(label.index + 1) : columnLabel(label.index));
@@ -103,10 +101,24 @@ function assertSheetNumbering(sheets, map, { complete = true } = {}) {
   for (const sheet of sheets) {
     const column = sheet.index % map.splitCols;
     const row = Math.floor(sheet.index / map.splitCols);
-    if (column === 0) close(sheet.x, 0, 'left source edge preserved');
-    if (row === 0) close(sheet.y, 0, 'top source edge preserved');
-    if (column === map.splitCols - 1) close(sheet.x + sheet.width, map.imageDimensions.width, 'right source edge preserved');
-    if (row === map.splitRows - 1) close(sheet.y + sheet.height, map.imageDimensions.height, 'bottom source edge preserved');
+    if (column === 0) {
+      assert.ok(sheet.x >= 0 && sheet.x < cell + 0.02, 'left edge starts at the first complete grid cell');
+      close((sheet.x - offset.x) / cell, Math.round((sheet.x - offset.x) / cell), 'left edge follows a grid line');
+    }
+    if (row === 0) {
+      assert.ok(sheet.y >= 0 && sheet.y < cell + 0.02, 'top edge starts at the first complete grid cell');
+      close((sheet.y - offset.y) / cell, Math.round((sheet.y - offset.y) / cell), 'top edge follows a grid line');
+    }
+    if (column === map.splitCols - 1) {
+      assert.ok(sheet.x + sheet.width <= map.imageDimensions.width + 0.02, 'right incomplete source strip is cropped away');
+      assert.ok(map.imageDimensions.width - (sheet.x + sheet.width) < cell + 0.02, 'right crop is smaller than one cell');
+      close((sheet.x + sheet.width - offset.x) / cell, Math.round((sheet.x + sheet.width - offset.x) / cell), 'right edge follows a grid line');
+    }
+    if (row === map.splitRows - 1) {
+      assert.ok(sheet.y + sheet.height <= map.imageDimensions.height + 0.02, 'bottom incomplete source strip is cropped away');
+      assert.ok(map.imageDimensions.height - (sheet.y + sheet.height) < cell + 0.02, 'bottom crop is smaller than one cell');
+      close((sheet.y + sheet.height - offset.y) / cell, Math.round((sheet.y + sheet.height - offset.y) / cell), 'bottom edge follows a grid line');
+    }
     const right = column < map.splitCols - 1 ? byIndex.get(sheet.index + 1) : null;
     const below = row < map.splitRows - 1 ? byIndex.get(sheet.index + map.splitCols) : null;
     if (right) {
@@ -124,7 +136,9 @@ function assertSheetNumbering(sheets, map, { complete = true } = {}) {
       assert.deepEqual(sheet.columns, below.columns, 'stacked sheets keep the same global column IDs');
     }
   }
-  close(sheets.reduce((sum, sheet) => sum + sheet.width * sheet.height, 0), map.imageDimensions.width * map.imageDimensions.height, 'all source pixels belong to exactly one sheet');
+  const croppedWidth = Math.max(...sheets.map(sheet => sheet.x + sheet.width)) - Math.min(...sheets.map(sheet => sheet.x));
+  const croppedHeight = Math.max(...sheets.map(sheet => sheet.y + sheet.height)) - Math.min(...sheets.map(sheet => sheet.y));
+  close(sheets.reduce((sum, sheet) => sum + sheet.width * sheet.height, 0), croppedWidth * croppedHeight, 'every complete-cell source pixel belongs to exactly one sheet');
 }
 
 function gridRanges(sheets) {

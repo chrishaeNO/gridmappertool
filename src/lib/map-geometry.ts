@@ -42,12 +42,15 @@ function axisGridLimits(length: number, cellSize: number, offset: number) {
   if (![length, cellSize, offset].every(Number.isFinite) || length <= 0 || cellSize <= 0) {
     throw new RangeError('Kartet har ugyldige mål eller ugyldig rutestørrelse.');
   }
-  // A positive offset leaves an unnumbered prefix. Keep it with the first numbered cell.
-  const firstBoundary = Math.max(1, Math.floor(gridCoordinate(0, cellSize, offset)) + 1);
-  const lastBoundary = Math.ceil(gridCoordinate(length, cellSize, offset)) - 1;
-  const parts = Math.max(1, lastBoundary - firstBoundary + 2);
+  // Only numbered cells whose complete square lies inside the source image are kept.
+  const firstBoundary = Math.max(0, Math.ceil(gridCoordinate(0, cellSize, offset)));
+  const lastBoundary = Math.floor(gridCoordinate(length, cellSize, offset));
+  const parts = lastBoundary - firstBoundary;
   if (![firstBoundary, lastBoundary, parts].every(Number.isSafeInteger)) {
     throw new RangeError('Rutenettet er for tett. Øk rutestørrelsen før du deler kartet.');
+  }
+  if (parts < 1) {
+    throw new RangeError('Rutene er større enn kartet. Velg mindre gridruter for å få hele kvadratiske ruter.');
   }
   return { firstBoundary, lastBoundary, parts };
 }
@@ -59,24 +62,26 @@ export function getGridSplitLimits(dimensions: Dimensions, cellSizePx: number, g
 
 function partitionAxis(length: number, count: number, cellSize: number, offset: number): number[] {
   const { firstBoundary, lastBoundary, parts } = axisGridLimits(length, cellSize, offset);
-  if (count > parts) throw new RangeError('Det er flere kartdeler enn ruter. Velg færre kartdeler eller et tettere rutenett.');
-  const boundaries = [0];
-  let previous = firstBoundary - 1;
+  if (count > parts) throw new RangeError('Det er flere kartdeler enn hele ruter. Velg færre kartdeler eller et tettere rutenett.');
+  const startPosition = offset + firstBoundary * cellSize;
+  const endPosition = offset + lastBoundary * cellSize;
+  const boundaries = [startPosition];
+  let previous = firstBoundary;
   for (let part = 1; part < count; part++) {
-    const ideal = Math.round(gridCoordinate(length * part / count, cellSize, offset));
-    const index = Math.max(previous + 1, Math.min(lastBoundary - (count - part - 1), ideal));
+    const ideal = Math.round(gridCoordinate(startPosition + (endPosition - startPosition) * part / count, cellSize, offset));
+    const index = Math.max(previous + 1, Math.min(lastBoundary - (count - part), ideal));
     const position = offset + index * cellSize;
-    if (!Number.isFinite(position) || position <= boundaries[boundaries.length - 1] || position >= length) {
+    if (!Number.isFinite(position) || position <= boundaries[boundaries.length - 1] || position >= endPosition) {
       throw new RangeError('Rutenettet er for tett til å dele kartet nøyaktig. Øk rutestørrelsen.');
     }
     boundaries.push(position);
     previous = index;
   }
-  boundaries.push(length);
+  boundaries.push(endPosition);
   return boundaries;
 }
 
-/** Interior cuts follow grid lines; the exact outer image edges retain every source pixel. */
+/** Interior and exterior cuts follow grid lines; incomplete edge strips are cropped away. */
 export function getGridPartitions(dimensions: Dimensions, splitCols: number, splitRows: number, cellSizePx: number, gridOffset: Point = { x: 0, y: 0 }): { columns: number[]; rows: number[] } {
   validateSlice(dimensions, splitCols, splitRows);
   return {
@@ -126,27 +131,25 @@ export function transformPoint(point: Point, matrix: ImageTransform): Point {
 
 export function getGridAxis(start: number, length: number, cellSize: number, offset: number): { cells: GridAxisCell[]; lines: number[] } {
   if (![start, length, cellSize, offset].every(Number.isFinite) || length <= 0 || cellSize <= 0) return { cells: [], lines: [] };
-  const first = Math.max(0, Math.floor(gridCoordinate(start, cellSize, offset)));
-  const last = Math.ceil(gridCoordinate(start + length, cellSize, offset)) - 1;
+  const first = Math.max(0, Math.ceil(gridCoordinate(start, cellSize, offset)));
+  const endBoundary = Math.floor(gridCoordinate(start + length, cellSize, offset));
+  const last = endBoundary - 1;
   // Finite inputs can overflow or exceed integer precision during division.
   // An index outside the safe range may never advance when incremented.
-  if (!Number.isSafeInteger(first) || !Number.isSafeInteger(last)) return { cells: [], lines: [] };
+  if (!Number.isSafeInteger(first) || !Number.isSafeInteger(last) || last < first) return { cells: [], lines: [] };
   const cells: GridAxisCell[] = [];
   const lines: number[] = [];
   const tolerance = Math.min(1e-7, Number.EPSILON * 16 * Math.max(Number.MIN_VALUE, Math.abs(start), Math.abs(start + length), Math.abs(offset)));
-  const localPosition = (position: number) => Math.abs(position) <= tolerance ? 0 : Math.abs(position - length) <= tolerance ? length : Math.max(0, Math.min(length, position));
+  const localPosition = (position: number) => Math.abs(position) <= tolerance ? 0 : Math.abs(position - length) <= tolerance ? length : position;
   // Keep pathological inputs from allocating millions of DOM nodes. Grid lines still use an SVG pattern.
   const stride = Math.max(1, Math.ceil((last - first + 1) / 5000));
   for (let index = first; index <= last; index += stride) {
     const cellStart = localPosition(offset + index * cellSize - start);
     const cellEnd = localPosition(offset + (index + 1) * cellSize - start);
-    if (cellEnd > cellStart) cells.push({ index, start: cellStart, end: cellEnd, center: (cellStart + cellEnd) / 2 });
+    if (cellEnd > cellStart && cellStart >= -tolerance && cellEnd <= length + tolerance) cells.push({ index, start: cellStart, end: cellEnd, center: (cellStart + cellEnd) / 2 });
   }
-  const firstLine = Math.max(0, Math.ceil(gridCoordinate(start, cellSize, offset)));
-  const lastLine = Math.floor(gridCoordinate(start + length, cellSize, offset));
-  if (!Number.isSafeInteger(firstLine) || !Number.isSafeInteger(lastLine)) return { cells, lines: [] };
-  const lineStride = Math.max(1, Math.ceil((lastLine - firstLine + 1) / 5001));
-  for (let index = firstLine; index <= lastLine; index += lineStride) lines.push(localPosition(offset + index * cellSize - start));
+  const lineStride = Math.max(1, Math.ceil((endBoundary - first + 1) / 5001));
+  for (let index = first; index <= endBoundary; index += lineStride) lines.push(localPosition(offset + index * cellSize - start));
   return { cells, lines };
 }
 
@@ -158,11 +161,11 @@ export function getCellAtPoint(point: Point, cellSize: number, gridOffset: Point
   return !Number.isSafeInteger(colIndex) || !Number.isSafeInteger(rowIndex) || colIndex < 0 || rowIndex < 0 ? null : { colIndex, rowIndex };
 }
 
-/** Keep center text inside the visible fragment of a cell shared by adjacent sheets. */
+/** Keep center text inside the available cell render box. */
 export function canFitCellLabel(label: string, width: number, height: number, fontSize: number): boolean {
   if (!label || ![width, height, fontSize].every(Number.isFinite) || fontSize <= 0) return false;
   // Conservative Arial-bold glyph widths plus padding for the text outline/grid stroke.
-  // Use the same estimate in SVG and Canvas so small fragments have identical labels.
+  // Use the same estimate in SVG and Canvas so labels are identical.
   const glyphWidth = [...label].reduce((total, character) => total + (/[MW]/.test(character) ? 1 : /[A-Z]/.test(character) ? 0.8 : 0.6), 0);
   return width >= glyphWidth * fontSize + 4 && height >= fontSize + 4;
 }

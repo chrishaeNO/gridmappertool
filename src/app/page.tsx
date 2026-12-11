@@ -22,10 +22,10 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { useAuth } from '@/contexts/auth-context';
 import { useToast } from '@/hooks/use-toast';
 import { createMapDocument, documentFromApi, getEffectiveSettings, updateGlobalTransform, type MapDocument, type SliceSettings } from '@/lib/map-document';
-import { getCellSizePx, getGridPartitions, getGridSplitLimits, normalizeRotation } from '@/lib/map-geometry';
+import { getCellSizePx, getGridPartitions, getGridSplitLimits, getSliceRect, normalizeRotation } from '@/lib/map-geometry';
 import { prepareMapImage } from '@/lib/map-image';
 import { loadMapImage, renderMapSheet, safeExportName } from '@/lib/map-export';
-import type { MapImageSelect, MapSourceMetadata } from '@/lib/map-source';
+import type { MapImageSelect, MapImportMetadata } from '@/lib/map-source';
 
 const errorMessage = (error: unknown, fallback: string) => error instanceof Error ? error.message : fallback;
 
@@ -167,12 +167,39 @@ function HomeContent() {
   };
   const activeSettings = getEffectiveSettings(map, selectedSliceIndex);
 
-  const importImage = async (src: string, file?: File, source?: MapSourceMetadata, request = ++importRequest.current) => {
+  const importImage = async (src: string, file?: File, source?: MapImportMetadata, request = ++importRequest.current) => {
     const image = await loadMapImage(src);
     if (request !== importRequest.current) return;
     const prepared = await prepareMapImage(src, image);
     if (request !== importRequest.current) return;
     const { width, height, src: imageSrc, optimized } = prepared;
+    const focus = source?.initialFocus;
+    const persistentSource = source ? (({ initialFocus: _initialFocus, ...metadata }) => metadata)(source) : null;
+    const preparationScale = width / image.naturalWidth;
+    const scaledFocus = focus && [focus.x, focus.y, focus.width, focus.height].every(Number.isFinite) && focus.width > 0 && focus.height > 0
+      ? { x: focus.x * preparationScale, y: focus.y * preparationScale, width: focus.width * preparationScale, height: focus.height * preparationScale }
+      : null;
+    const cellSize = Math.max(8, Math.round(width / 24));
+    let initialZoom = 1;
+    let initialPan = { x: 0, y: 0 };
+    if (scaledFocus) {
+      // The stored image may have been scaled for the save payload. Scale the ephemeral
+      // picker focus with it, then place that selected area in the first full-cell frame.
+      try {
+        const frame = getSliceRect({ width, height }, 1, 1, 0, cellSize);
+        const zoom = Math.min(frame.width / scaledFocus.width, frame.height / scaledFocus.height);
+        if (Number.isFinite(zoom) && zoom >= 0.1 && zoom <= 10) {
+          const focusCenter = { x: scaledFocus.x + scaledFocus.width / 2, y: scaledFocus.y + scaledFocus.height / 2 };
+          initialZoom = zoom;
+          initialPan = {
+            x: frame.x + frame.width / 2 - width / 2 - zoom * (focusCenter.x - width / 2),
+            y: frame.y + frame.height / 2 - height / 2 - zoom * (focusCenter.y - height / 2),
+          };
+        }
+      } catch {
+        // Very small imports cannot form a full default cell; the controls will explain the grid error.
+      }
+    }
     // Determine contrast locally: no map image needs to be sent to an AI service.
     const sample = document.createElement('canvas'); sample.width = 32; sample.height = 32;
     const ctx = sample.getContext('2d');
@@ -188,10 +215,11 @@ function HomeContent() {
     saving.current = null; setIsSaving(false);
     setMap(previous => ({ ...createMapDocument(),
       name: (source?.locationName || (previous.imageSrc ? previous.name : file?.name.replace(/\.[^.]+$/, '') || previous.name)).slice(0, 100),
-      imageSrc, imageDimensions: { width, height }, cellSize: Math.max(8, Math.round(width / 24)),
+      imageSrc, imageDimensions: { width, height }, cellSize,
+      imageZoom: initialZoom, panOffset: initialPan,
       gridColor, labelColor: '#172554',
       ...(file ? { imageFile: { name: file.name, type: file.type, size: file.size } } : {}),
-      mapSource: source ?? null, northOffset: source?.northOffset ?? 0,
+      mapSource: persistentSource, northOffset: source?.northOffset ?? 0,
     }));
     setImageFile(file ?? null); setSelectedSliceIndex(null); setIsRotationMode(false); setShowMobileControls(false);
     toast({ title: 'Kartgrunnlaget er klart', description: optimized ? `Bildet er optimalisert for lagring (${width} × ${height} piksler). Kontroller at viktige detaljer er tydelige.` : 'Velg rutenett, plasser kartet og del inn området ved behov.' });

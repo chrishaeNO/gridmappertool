@@ -35,27 +35,35 @@ test('rotation and zoom are applied once around the complete map, before sheet c
   }
 });
 
-test('partial grid cells on a sheet boundary retain the same global reference', () => {
+test('incomplete grid fragments are omitted while full cells retain global references', () => {
   const first = getGridAxis(0, 125, 50, 0);
   const second = getGridAxis(125, 125, 50, 0);
-  assert.deepEqual(first.cells.map((cell) => cell.index), [0, 1, 2]);
-  assert.deepEqual(second.cells.map((cell) => cell.index), [2, 3, 4]);
-  assert.deepEqual(first.cells[2], { index: 2, start: 100, end: 125, center: 112.5 });
-  assert.deepEqual(second.cells[0], { index: 2, start: 0, end: 25, center: 12.5 });
+  assert.deepEqual(first.cells.map((cell) => cell.index), [0, 1]);
+  assert.deepEqual(second.cells.map((cell) => cell.index), [3, 4]);
+  assert.deepEqual(first.cells.at(-1), { index: 1, start: 50, end: 100, center: 75 });
+  assert.deepEqual(second.cells[0], { index: 3, start: 25, end: 75, center: 50 });
   assert.deepEqual(first.lines, [0, 50, 100]);
   assert.deepEqual(second.lines, [25, 75, 125]);
 });
 
-test('aligned sheets keep every pixel and give consecutive rows and columns to adjacent sheets', () => {
+test('aligned sheets crop incomplete edges and give consecutive full cells to adjacent sheets', () => {
   const dimensions = { width: 1601, height: 1003 };
   for (const offset of [{ x: 0, y: 0 }, { x: 30, y: 20 }, { x: -30, y: -20 }]) {
     const partition = getGridPartitions(dimensions, 3, 2, 100, offset);
-    assert.equal(partition.columns[0], 0); assert.equal(partition.columns.at(-1), dimensions.width);
-    assert.equal(partition.rows[0], 0); assert.equal(partition.rows.at(-1), dimensions.height);
+    for (const boundary of partition.columns) {
+      assert.ok(boundary >= 0 && boundary <= dimensions.width);
+      close((boundary - offset.x) / 100, Math.round((boundary - offset.x) / 100));
+    }
+    for (const boundary of partition.rows) {
+      assert.ok(boundary >= 0 && boundary <= dimensions.height);
+      close((boundary - offset.y) / 100, Math.round((boundary - offset.y) / 100));
+    }
     let area = 0;
     for (let index = 0; index < 6; index++) {
       const sheet = getSliceRect(dimensions, 3, 2, index, 100, offset);
       area += sheet.width * sheet.height;
+      close(sheet.width % 100, 0);
+      close(sheet.height % 100, 0);
       if (index % 3 < 2) {
         const next = getSliceRect(dimensions, 3, 2, index + 1, 100, offset);
         close(sheet.x + sheet.width, next.x);
@@ -71,20 +79,22 @@ test('aligned sheets keep every pixel and give consecutive rows and columns to a
         assert.equal(a.at(-1).index + 1, b[0].index);
       }
     }
-    close(area, dimensions.width * dimensions.height);
+    const croppedWidth = partition.columns.at(-1) - partition.columns[0];
+    const croppedHeight = partition.rows.at(-1) - partition.rows[0];
+    close(area, croppedWidth * croppedHeight);
   }
-  assert.deepEqual(getGridPartitions(dimensions, 3, 2, 100), { columns: [0, 500, 1100, 1601], rows: [0, 500, 1003] });
+  assert.deepEqual(getGridPartitions(dimensions, 3, 2, 100), { columns: [0, 500, 1100, 1600], rows: [0, 500, 1000] });
 });
 
 test('variable card layout uses each source rectangle and focused sheet dimensions', () => {
   const dimensions = { width: 1601, height: 1003 };
   const overview = getMapLayout(dimensions, 3, 2, 100);
-  assert.deepEqual(overview.columnBoundaries, [0, 500, 1100, 1601]);
-  assert.deepEqual(overview.rowBoundaries, [0, 500, 1003]);
+  assert.deepEqual(overview.columnBoundaries, [0, 500, 1100, 1600]);
+  assert.deepEqual(overview.rowBoundaries, [0, 500, 1000]);
   close(overview.width, overview.columnWidths.reduce((sum, width) => sum + width, 0) + 2 * overview.gap);
   close(overview.height, overview.rowHeights.reduce((sum, height) => sum + height, 0) + overview.gap);
   const focused = getMapLayout(dimensions, 3, 2, 100, true, { x: 0, y: 0 }, 5);
-  assert.deepEqual({ x: focused.sliceX, y: focused.sliceY, width: focused.sliceWidth, height: focused.sliceHeight }, { x: 1100, y: 500, width: 501, height: 503 });
+  assert.deepEqual({ x: focused.sliceX, y: focused.sliceY, width: focused.sliceWidth, height: focused.sliceHeight }, { x: 1100, y: 500, width: 500, height: 500 });
   assert.equal(focused.width, overview.columnWidths[2]);
   assert.equal(focused.height, overview.rowHeights[1]);
 });
@@ -107,33 +117,34 @@ test('aligned clipping preserves absolute image and grid placement without chang
   }
 });
 
-test('insufficient cells reject a split instead of dividing a numbered cell twice', () => {
-  const dimensions = { width: 160, height: 80 };
+test('insufficient full cells reject a split instead of dividing a numbered cell twice', () => {
+  const dimensions = { width: 200, height: 100 };
   assert.deepEqual(getGridSplitLimits(dimensions, 100), { cols: 2, rows: 1 });
   assert.throws(() => getGridPartitions(dimensions, 3, 1, 100), RangeError);
   assert.throws(() => getSliceRect(dimensions, 1, 2, 1, 100), RangeError);
   assert.throws(() => getMapLayout(dimensions, 1, 2, 100), RangeError);
-  assert.deepEqual(getGridSplitLimits({ width: 1003, height: 1003 }, 100, { x: 100, y: 100 }), { cols: 10, rows: 10 });
-  assert.deepEqual(getGridPartitions({ width: 1003, height: 1003 }, 10, 1, 100, { x: 100, y: 100 }).columns.slice(0, 2), [0, 200], 'unnumbered prefix stays with the first cell');
+  assert.throws(() => getGridSplitLimits({ width: 160, height: 80 }, 100), RangeError);
+  assert.deepEqual(getGridSplitLimits({ width: 1003, height: 1003 }, 100, { x: 100, y: 100 }), { cols: 9, rows: 9 });
+  assert.deepEqual(getGridPartitions({ width: 1003, height: 1003 }, 9, 1, 100, { x: 100, y: 100 }).columns.slice(0, 2), [100, 200], 'an incomplete positive-offset prefix is cropped away');
 });
 
-test('floating-point boundary noise creates no phantom labels while real outer partial cells remain', () => {
+test('floating-point boundary noise creates no phantom labels or cropped full cells', () => {
   const cell = getCellSizePx(501 / 9 * 25.4 / 300, 'mm', 300);
   assert.deepEqual(getGridAxis(0, 501, cell, 0).cells.map(cell => cell.index), [0, 1, 2, 3, 4, 5, 6, 7, 8]);
   assert.deepEqual(getGridAxis(0.3, 0.2, 0.1, 0).cells.map(cell => cell.index), [3, 4]);
   assert.deepEqual(getCellAtPoint({ x: 0.3, y: 0.3 }, 0.1, { x: 0, y: 0 }), { colIndex: 3, rowIndex: 3 });
   assert.deepEqual(getCellAtPoint({ x: 0.2999999999, y: 0.2999999999 }, 0.1, { x: 0, y: 0 }), { colIndex: 2, rowIndex: 2 });
-  const actualRemainder = getGridAxis(0, 1601, 100, 0).cells.at(-1);
-  assert.deepEqual(actualRemainder, { index: 16, start: 1600, end: 1601, center: 1600.5 });
+  const lastFullCell = getGridAxis(0, 1601, 100, 0).cells.at(-1);
+  assert.deepEqual(lastFullCell, { index: 15, start: 1500, end: 1600, center: 1550 });
   const distantOrigin = getGridAxis(0, 1601, 100, -1e15).cells;
-  assert.equal(distantOrigin.length, 17, 'a large saved grid offset must not turn numerical tolerance into full pixels');
-  assert.deepEqual(distantOrigin.at(-1), { index: 10000000000016, start: 1600, end: 1601, center: 1600.5 });
-  assert.equal(getGridSplitLimits({ width: 1601, height: 1003 }, 100, { x: -1e15, y: 0 }).cols, 17);
+  assert.equal(distantOrigin.length, 16, 'a large saved grid offset must not turn numerical tolerance into full pixels');
+  assert.deepEqual(distantOrigin.at(-1), { index: 10000000000015, start: 1500, end: 1600, center: 1550 });
+  assert.equal(getGridSplitLimits({ width: 1601, height: 1003 }, 100, { x: -1e15, y: 0 }).cols, 16);
 });
 
-test('center coordinates fit full cells but do not overflow thin boundary fragments', () => {
-  assert.equal(canFitCellLabel('Q21', 50, 3, 12.5), false, 'three-pixel final row retains its grid and edge label without overflowing center text');
-  assert.equal(canFitCellLabel('K11', 16.7, 48.5, 12.5), false, 'narrow column fragment has no overflowing center text');
+test('center coordinates only render when the label fits the available cell', () => {
+  assert.equal(canFitCellLabel('Q21', 50, 3, 12.5), false, 'very low available height has no overflowing center text');
+  assert.equal(canFitCellLabel('K11', 16.7, 48.5, 12.5), false, 'narrow available width has no overflowing center text');
   assert.equal(canFitCellLabel('L11', 50, 48.5, 12.5), true, 'readable full cell still has its coordinate');
 });
 
@@ -160,7 +171,8 @@ test('focused sheet keeps dimensions and grid references while using one-sheet l
 
 test('north band and colored edges never intersect map cells or axis labels, including tiny sheets', () => {
   const intersects = (a, b) => a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
-  for (const [dimensions, columns, rows] of [[{ width: 1601, height: 1003 }, 3, 2], [{ width: 1, height: 1 }, 1, 1]]) {
+  assert.throws(() => getMapLayout({ width: 1, height: 1 }, 1, 1, 50), RangeError);
+  for (const [dimensions, columns, rows] of [[{ width: 1601, height: 1003 }, 3, 2], [{ width: 50, height: 50 }, 1, 1]]) {
     const layout = getMapLayout(dimensions, columns, rows, 50);
     const axisArea = { x: layout.mapOffsetX - layout.labelSize, y: layout.mapOffsetY - layout.labelSize,
       width: layout.sliceWidth + 2 * layout.labelSize, height: layout.sliceHeight + 2 * layout.labelSize };

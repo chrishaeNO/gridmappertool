@@ -7,10 +7,14 @@ export type MapSourceMetadata = {
   bounds: MapBounds;
   northOffset: number;
 };
+export type MapImportMetadata = MapSourceMetadata & {
+  /** Selected user area inside the larger captured image, before any storage optimization. */
+  initialFocus?: MapRectangle;
+};
 export type MapImageSelect = (
   imageData: string,
   dimensions: { naturalWidth: number; naturalHeight: number },
-  metadata?: MapSourceMetadata,
+  metadata?: MapImportMetadata,
 ) => void | Promise<void>;
 export type MapPoint = { x: number; y: number };
 export type MapLocation = { longitude: number; latitude: number };
@@ -20,6 +24,7 @@ export type LocationResult = MapLocation & { id: string; name: string; detail: s
 export const TILE_SIZE = 256;
 export const MIN_MAP_ZOOM = 5;
 export const MAX_MAP_ZOOM = 19;
+export const CAPTURE_MARGIN_RATIO = 0.2;
 const MAX_LATITUDE = 85.0511287798066;
 
 export function projectLocation({ longitude, latitude }: MapLocation, zoom: number): MapPoint {
@@ -49,6 +54,50 @@ export function rectangleBounds(rect: MapRectangle, viewport: { width: number; h
   const topLeft = unprojectPoint({ x: point.x - viewport.width / 2 + rect.x, y: point.y - viewport.height / 2 + rect.y }, zoom);
   const bottomRight = unprojectPoint({ x: point.x - viewport.width / 2 + rect.x + rect.width, y: point.y - viewport.height / 2 + rect.y + rect.height }, zoom);
   return { west: topLeft.longitude, north: topLeft.latitude, east: bottomRight.longitude, south: bottomRight.latitude };
+}
+
+/** The imported crop includes adjustment margin on every side of the user's area. */
+export function expandedSelectionRectangle(rect: MapRectangle): MapRectangle {
+  const marginX = rect.width * CAPTURE_MARGIN_RATIO;
+  const marginY = rect.height * CAPTURE_MARGIN_RATIO;
+  return { x: rect.x - marginX, y: rect.y - marginY, width: rect.width + marginX * 2, height: rect.height + marginY * 2 };
+}
+
+export function viewportRectangleToWorld(rect: MapRectangle, viewport: { width: number; height: number }, center: MapLocation, zoom: number): MapRectangle {
+  const point = projectLocation(center, zoom);
+  return { x: point.x - viewport.width / 2 + rect.x, y: point.y - viewport.height / 2 + rect.y, width: rect.width, height: rect.height };
+}
+
+function canvasPixelSize(value: number): number {
+  const nearest = Math.round(value);
+  return Math.abs(value - nearest) < 1e-7 ? nearest : Math.max(1, Math.ceil(value));
+}
+
+export function clampWorldRectangle(rect: MapRectangle, zoom: number): MapRectangle {
+  const world = TILE_SIZE * 2 ** zoom;
+  const width = canvasPixelSize(rect.width);
+  const height = canvasPixelSize(rect.height);
+  const x = Math.max(0, Math.min(Math.max(0, world - width), rect.x));
+  const y = Math.max(0, Math.min(Math.max(0, world - height), rect.y));
+  return { x, y, width, height };
+}
+
+export function worldRectangleBounds(rect: MapRectangle, zoom: number): MapBounds {
+  const topLeft = unprojectPoint(rect, zoom);
+  const bottomRight = unprojectPoint({ x: rect.x + rect.width, y: rect.y + rect.height }, zoom);
+  return { west: topLeft.longitude, north: topLeft.latitude, east: bottomRight.longitude, south: bottomRight.latitude };
+}
+
+export function tilesInWorldRectangle(rect: MapRectangle, zoom: number) {
+  const count = 2 ** zoom;
+  const tiles: { x: number; y: number; left: number; top: number }[] = [];
+  const lastTile = (position: number) => Math.min(count - 1, Math.floor((position - 1e-7) / TILE_SIZE));
+  for (let y = Math.max(0, Math.floor(rect.y / TILE_SIZE)); y <= lastTile(rect.y + rect.height); y++) {
+    for (let x = Math.max(0, Math.floor(rect.x / TILE_SIZE)); x <= lastTile(rect.x + rect.width); x++) {
+      tiles.push({ x, y, left: x * TILE_SIZE - rect.x, top: y * TILE_SIZE - rect.y });
+    }
+  }
+  return tiles;
 }
 
 export function visibleMapTiles(viewport: { width: number; height: number }, center: MapLocation, zoom: number) {

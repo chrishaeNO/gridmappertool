@@ -87,8 +87,8 @@ export async function renderMapSheet(map: MapDocument, sliceIndex: number, loade
   ctx.restore();
   ctx.strokeStyle = map.gridColor; ctx.lineWidth = map.gridThickness;
   ctx.beginPath();
-  const gridStartX = Math.max(0, map.gridOffset.x - slice.x);
-  const gridStartY = Math.max(0, map.gridOffset.y - slice.y);
+  const gridStartX = 0;
+  const gridStartY = 0;
   // Unlike the bounded label arrays, draw every grid boundary. A dense map must not silently lose lines.
   for (let index = firstColumnLine; index <= lastColumnLine; index++) {
     const x = map.gridOffset.x + index * cell - slice.x;

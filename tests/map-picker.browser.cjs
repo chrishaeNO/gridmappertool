@@ -82,19 +82,51 @@ async function readyToImport(page) {
   await page.mouse.move(area.x + 100, area.y + 50);
   await page.mouse.move(area.x + 600, area.y + 400);
   await page.mouse.up();
-  const selected = await page.getByText('Valgt utsnitt', { exact: true }).locator('..').evaluate(element => ({ x: parseFloat(element.style.left), y: parseFloat(element.style.top), width: parseFloat(element.style.width), height: parseFloat(element.style.height) }));
+  const selected = await page.getByText('Valgt område', { exact: true }).locator('..').evaluate(element => ({ x: parseFloat(element.style.left), y: parseFloat(element.style.top), width: parseFloat(element.style.width), height: parseFloat(element.style.height) }));
   assert.deepEqual(selected, { x: 300, y: 200, width: 300, height: 200 });
+  const margin = await page.getByTestId('capture-margin').evaluate(element => ({ x: parseFloat(element.style.left), y: parseFloat(element.style.top), width: parseFloat(element.style.width), height: parseFloat(element.style.height) }));
+  assert.deepEqual(margin, { x: 240, y: 160, width: 420, height: 280 });
   assert.equal(state.tiles, tileCount, 'selecting must not fetch other map tiles');
   if (process.env.MAP_PICKER_SCREENSHOT_DIR) { require('node:fs').mkdirSync(process.env.MAP_PICKER_SCREENSHOT_DIR, { recursive: true }); await page.screenshot({ style: 'nextjs-portal { display: none !important; }', path: `${process.env.MAP_PICKER_SCREENSHOT_DIR}/gridmapper-map-picker.png` }); }
   await (await readyToImport(page)).click();
   await page.getByTestId('sheet-map-0').waitFor();
   const image = page.getByTestId('sheet-map-0').locator('image');
-  assert.equal(await image.getAttribute('width'), '300');
-  assert.equal(await image.getAttribute('height'), '200');
+  assert.equal(await image.getAttribute('width'), '420');
+  assert.equal(await image.getAttribute('height'), '280');
+  const rotationInput = page.getByLabel('Rotasjon (grader)', { exact: true }).first();
+  await rotationInput.fill('10');
+  await rotationInput.press('Enter');
+  await page.waitForFunction(() => {
+    const transform = document.querySelector('[data-testid="sheet-map-0"] image')?.getAttribute('transform') || '';
+    const parts = transform.replace(/^matrix\(/, '').replace(/\)$/, '').split(/[ ,]+/).map(Number);
+    return parts.length === 6 && Math.abs(parts[1]) > .2;
+  });
+  const coveredCorners = await page.evaluate(async () => {
+    const svg = document.querySelector('[data-testid="sheet-map-0"]');
+    if (!(svg instanceof SVGSVGElement)) return { error: 'missing svg' };
+    let markup = new XMLSerializer().serializeToString(svg);
+    if (!markup.includes('xmlns=')) markup = markup.replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg"');
+    const raster = new Image();
+    raster.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(markup)}`;
+    await raster.decode();
+    const width = Number(svg.getAttribute('width'));
+    const height = Number(svg.getAttribute('height'));
+    const canvas = document.createElement('canvas');
+    canvas.width = width; canvas.height = height;
+    const context = canvas.getContext('2d');
+    context.drawImage(raster, 0, 0, width, height);
+    const points = [[5, 5], [width - 6, 5], [5, height - 6], [width - 6, height - 6]];
+    return points.map(([x, y]) => Array.from(context.getImageData(x, y, 1, 1).data));
+  });
+  assert.equal(coveredCorners.error, undefined);
+  assert.ok(coveredCorners.every(pixel => pixel[0] < 245 || pixel[1] < 245 || pixel[2] < 245), `rotated import leaves no blank map corners: ${JSON.stringify(coveredCorners)}`);
   await page.getByRole('button', { name: /^(Lagre|Save)/ }).first().click();
   await page.waitForFunction(() => document.body.innerText.includes('Lagret') || document.body.innerText.includes('lagret'));
   assert.ok(state.saved, 'map must be saved through API');
-  assert.deepEqual(state.saved.imageDimensions, { width: 300, height: 200 });
+  assert.deepEqual(state.saved.imageDimensions, { width: 420, height: 280 });
+  assert.ok(state.saved.imageZoom > 1.34 && state.saved.imageZoom < 1.36, `selected area starts zoomed inside its adjustment margin: ${state.saved.imageZoom}`);
+  assert.equal(state.saved.cellSize, 18, 'initial grid density matches the zoomed selected area');
+  assert.equal(state.saved.imageRotation, 10, 'small straightening rotation is saved');
   assert.equal(state.saved.northOffset, 0);
   assert.equal(state.saved.mapSource.provider, 'openstreetmap');
   assert.match(state.saved.mapSource.attribution, /OpenStreetMap/);
@@ -112,7 +144,7 @@ async function readyToImport(page) {
   assert.ok(untouchedBottomPixels > 100, `imported crop keeps original bottom-edge pixels, found ${untouchedBottomPixels}`);
   assert.deepEqual(state.errors, []);
   if (process.env.MAP_PICKER_SCREENSHOT_DIR) await page.screenshot({ style: 'nextjs-portal { display: none !important; }', path: `${process.env.MAP_PICKER_SCREENSHOT_DIR}/gridmapper-editor.png` });
-  console.log('PASS desktop: address/place results, keyboard zoom, immutable selection, exact crop dimensions, north/source metadata, save');
+  console.log('PASS desktop: address/place results, keyboard zoom, immutable selection, expanded crop dimensions, north/source metadata, save');
 
   const mobile = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
   const mobileState = await fixtures(mobile);

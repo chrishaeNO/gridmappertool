@@ -7,8 +7,9 @@ import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { cn } from '@/lib/utils';
 import {
-  MAX_MAP_ZOOM, MIN_MAP_ZOOM, TILE_SIZE, parseAddressResults, parsePlaceResults,
-  projectLocation, rectangleBounds, selectionRectangle, unprojectPoint, visibleMapTiles,
+  MAX_MAP_ZOOM, MIN_MAP_ZOOM, TILE_SIZE, clampWorldRectangle, expandedSelectionRectangle,
+  parseAddressResults, parsePlaceResults, projectLocation, selectionRectangle, tilesInWorldRectangle,
+  unprojectPoint, viewportRectangleToWorld, visibleMapTiles, worldRectangleBounds,
   type LocationResult, type MapImageSelect, type MapLocation, type MapPoint, type MapRectangle,
 } from '@/lib/map-source';
 
@@ -19,7 +20,7 @@ type DragState = { pointer: number; start: MapPoint; center: MapPoint; mode: 'pa
 const MIN_CROP_SIZE = 128;
 const INITIAL_CENTER = { longitude: 10.7522, latitude: 59.9139 };
 
-/** Uses normal browser-cached, visible tiles only. Import copies the displayed pixels. */
+/** Uses browser-cached tiles. Export fetches only the extra tiles needed for the chosen adjustment margin. */
 export default function MapboxSelector({ onImageSelect, onClose }: MapboxSelectorProps) {
   const [center, setCenter] = useState<MapLocation>(INITIAL_CENTER);
   const [zoom, setZoom] = useState(14);
@@ -239,19 +240,33 @@ export default function MapboxSelector({ onImageSelect, onClose }: MapboxSelecto
     setExportError('');
     try {
       const selected = selection || { x: 0, y: 0, ...viewport };
-      const left = Math.max(0, Math.floor(selected.x));
-      const top = Math.max(0, Math.floor(selected.y));
-      const rect = { x: left, y: top, width: Math.min(viewport.width - left, Math.ceil(selected.width)), height: Math.min(viewport.height - top, Math.ceil(selected.height)) };
+      const captureViewportRect = expandedSelectionRectangle(selected);
+      const rect = clampWorldRectangle(viewportRectangleToWorld(captureViewportRect, viewport, center, zoom), zoom);
       const output = document.createElement('canvas');
       output.width = rect.width;
       output.height = rect.height;
       const context = output.getContext('2d');
       if (!context) throw new Error('Nettleseren kunne ikke opprette kartbildet.');
-      context.drawImage(canvasRef.current, rect.x, rect.y, rect.width, rect.height, 0, 0, rect.width, rect.height);
+      context.fillStyle = '#e8edf0';
+      context.fillRect(0, 0, output.width, output.height);
+      await Promise.all(tilesInWorldRectangle(rect, zoom).map(tile => {
+        const url = provider === 'mapbox'
+          ? `https://api.mapbox.com/v4/mapbox.satellite/${zoom}/${tile.x}/${tile.y}.jpg90?access_token=${encodeURIComponent(mapboxToken || '')}`
+          : `https://tile.openstreetmap.org/${zoom}/${tile.x}/${tile.y}.png`;
+        return loadTile(url).promise.then(image => {
+          context.drawImage(image, tile.left, tile.top, TILE_SIZE, TILE_SIZE);
+        });
+      }));
       const credit = provider === 'mapbox' ? attribution : `${attribution} · openstreetmap.org/copyright`;
+      const selectedWorld = viewportRectangleToWorld(selected, viewport, center, zoom);
+      const focusLeft = Math.max(selectedWorld.x, rect.x);
+      const focusTop = Math.max(selectedWorld.y, rect.y);
+      const focusWidth = Math.min(selectedWorld.x + selectedWorld.width, rect.x + rect.width) - focusLeft;
+      const focusHeight = Math.min(selectedWorld.y + selectedWorld.height, rect.y + rect.height) - focusTop;
       await onImageSelect(output.toDataURL('image/png'), { naturalWidth: output.width, naturalHeight: output.height }, {
         provider, attribution: credit, northOffset: 0, locationName,
-        bounds: rectangleBounds(rect, viewport, center, zoom),
+        bounds: worldRectangleBounds(rect, zoom),
+        ...(focusWidth > 0 && focusHeight > 0 ? { initialFocus: { x: focusLeft - rect.x, y: focusTop - rect.y, width: focusWidth, height: focusHeight } } : {}),
       });
       if (alive.current) onClose();
     } catch (error) {
@@ -264,6 +279,7 @@ export default function MapboxSelector({ onImageSelect, onClose }: MapboxSelecto
   const markerPoint = marker ? projectLocation(marker, zoom) : null;
   const centerPoint = projectLocation(center, zoom);
   const markerScreen = markerPoint ? { x: markerPoint.x - centerPoint.x + viewport.width / 2, y: markerPoint.y - centerPoint.y + viewport.height / 2 } : null;
+  const captureSelection = selection ? expandedSelectionRectangle(selection) : null;
 
   return (
     <Dialog open onOpenChange={open => { if (!open && !exporting) onClose(); }}>
@@ -331,7 +347,8 @@ export default function MapboxSelector({ onImageSelect, onClose }: MapboxSelecto
             }}>
             <canvas ref={canvasRef} className="pointer-events-none block h-full w-full" aria-hidden="true" />
             {markerScreen && markerScreen.x >= 0 && markerScreen.x <= viewport.width && markerScreen.y >= 0 && markerScreen.y <= viewport.height && <span className="pointer-events-none absolute -translate-x-1/2 -translate-y-full text-rose-600 drop-shadow-md" style={{ left: markerScreen.x, top: markerScreen.y }}><MapPin className="h-8 w-8 fill-white" /></span>}
-            {selection && <div className="pointer-events-none absolute border-2 border-emerald-500 bg-emerald-500/10 shadow-[0_0_0_9999px_rgba(15,23,42,0.25)]" style={{ left: selection.x, top: selection.y, width: selection.width, height: selection.height }}><span className="absolute bottom-2 left-2 rounded bg-emerald-600 px-2 py-1 text-xs font-semibold text-white">Valgt utsnitt</span></div>}
+            {captureSelection && <div data-testid="capture-margin" className="pointer-events-none absolute border-2 border-dashed border-sky-500 bg-sky-500/5" style={{ left: captureSelection.x, top: captureSelection.y, width: captureSelection.width, height: captureSelection.height }}><span className="absolute left-2 top-2 rounded bg-sky-600 px-2 py-1 text-xs font-semibold text-white">Justeringsmarg tas med</span></div>}
+            {selection && <div className="pointer-events-none absolute border-2 border-emerald-500 bg-emerald-500/10 shadow-[0_0_0_9999px_rgba(15,23,42,0.25)]" style={{ left: selection.x, top: selection.y, width: selection.width, height: selection.height }}><span className="absolute bottom-2 left-2 rounded bg-emerald-600 px-2 py-1 text-xs font-semibold text-white">Valgt område</span></div>}
           </div>
           <div className="pointer-events-none absolute left-3 top-3 right-16 flex items-center gap-2"><span className="rounded-lg border bg-background/95 px-3 py-2 text-xs shadow-sm">{mode === 'select' ? 'Dra fra et hjørne til motsatt hjørne.' : 'Dra for å flytte · Rull eller bruk +/− for å zoome'}</span>{!ready && !tileError && <span className="flex items-center gap-1 rounded-lg bg-background/95 p-2 text-xs"><Loader2 className="h-3 w-3 animate-spin" />Laster kart</span>}</div>
           <div className="absolute right-3 top-3 flex flex-col gap-1 rounded-xl border bg-background p-1 shadow-md [@media(max-height:600px)]:flex-row [@media(max-height:600px)]:items-center"><Button size="icon" variant="ghost" aria-label="Zoom inn" disabled={zoom >= MAX_MAP_ZOOM || exporting} onClick={() => changeZoom(1)}><ZoomIn className="h-5 w-5" /></Button><span className="text-center text-xs text-muted-foreground">{zoom}</span><Button size="icon" variant="ghost" aria-label="Zoom ut" disabled={zoom <= MIN_MAP_ZOOM || exporting} onClick={() => changeZoom(-1)}><ZoomOut className="h-5 w-5" /></Button><span aria-label="Nord er opp" className="mx-auto my-2 text-center text-xs font-bold [@media(max-height:600px)]:mx-2 [@media(max-height:600px)]:my-0">N<br />↑</span></div>
@@ -343,7 +360,7 @@ export default function MapboxSelector({ onImageSelect, onClose }: MapboxSelecto
           </div>
         </div>
         <footer className="flex flex-wrap items-center justify-between gap-3 border-t bg-background px-4 py-4 sm:px-6 [@media(max-height:600px)]:py-2">
-          <div className="min-w-0 text-sm [@media(max-height:600px)]:sr-only"><p className="flex items-center gap-2 font-medium"><Check className="h-4 w-4 text-emerald-600" />{selection && (selection.width < MIN_CROP_SIZE || selection.height < MIN_CROP_SIZE) ? 'Tegn et større utsnitt for et lesbart kart' : selection ? 'Kun det markerte området tas med' : 'Hele kartvisningen tas med'}</p><p className="mt-1 text-xs text-muted-foreground">Nord er opp. Tilpass rutenett og kartdeler i neste steg.</p>{exportError && <p role="alert" className="mt-1 text-sm text-destructive">{exportError}</p>}</div>
+          <div className="min-w-0 text-sm [@media(max-height:600px)]:sr-only"><p className="flex items-center gap-2 font-medium"><Check className="h-4 w-4 text-emerald-600" />{selection && (selection.width < MIN_CROP_SIZE || selection.height < MIN_CROP_SIZE) ? 'Tegn et større utsnitt for et lesbart kart' : selection ? 'Vi tar med 20 % ekstra marg rundt det markerte området' : 'Vi tar med 20 % ekstra marg rundt hele kartvisningen'}</p><p className="mt-1 text-xs text-muted-foreground">Margen gjør at du kan flytte og rotere kartgrunnlaget i neste steg. Nord er opp ved import.</p>{exportError && <p role="alert" className="mt-1 text-sm text-destructive">{exportError}</p>}</div>
           <Button onClick={exportMap} size="lg" disabled={!ready || exporting || dragging || Boolean(selection && (selection.width < MIN_CROP_SIZE || selection.height < MIN_CROP_SIZE))} className="w-full gap-2 sm:w-auto">{exporting ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowDownToLine className="h-4 w-4" />}{exporting ? 'Åpner kartutsnitt …' : 'Bruk dette kartutsnittet'}</Button>
         </footer>
       </DialogContent>

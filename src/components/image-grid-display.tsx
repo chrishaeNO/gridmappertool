@@ -186,7 +186,7 @@ function ImageGridDisplay({
           </defs>
           <rect width={slice.width} height={slice.height} fill={backgroundColor} />
           <image href={imageSrc} width={imageDimensions.width} height={imageDimensions.height} transform={`matrix(${matrix.a} ${matrix.b} ${matrix.c} ${matrix.d} ${matrix.e} ${matrix.f})`} preserveAspectRatio="none" pointerEvents="none" />
-          <rect x={Math.max(0, gridOffset.x - slice.x)} y={Math.max(0, gridOffset.y - slice.y)} width={Math.max(0, slice.width - Math.max(0, gridOffset.x - slice.x))} height={Math.max(0, slice.height - Math.max(0, gridOffset.y - slice.y))} fill={`url(#${uniqueId}-grid)`} pointerEvents="none" />
+          <rect width={slice.width} height={slice.height} fill={`url(#${uniqueId}-grid)`} pointerEvents="none" />
           <rect width={slice.width} height={slice.height} fill="none" stroke={gridColor} strokeWidth={gridThickness} pointerEvents="none" />
           {showCenterCoords && cellPx * displayScale >= 28 && shownCols.length * shownRows.length <= 2500 && <g fill={labelColor} stroke={backgroundColor} strokeWidth="2" paintOrder="stroke" textAnchor="middle" dominantBaseline="middle" fontFamily="Arial, sans-serif" fontSize={centerFontSize} fontWeight="700" pointerEvents="none">{shownCols.flatMap((col) => shownRows.map((row) => {
             const label = `${getColumnLabel(col.index)}${row.index + 1}`;
