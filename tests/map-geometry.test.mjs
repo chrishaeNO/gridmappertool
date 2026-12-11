@@ -84,6 +84,7 @@ test('aligned sheets crop incomplete edges and give consecutive full cells to ad
     close(area, croppedWidth * croppedHeight);
   }
   assert.deepEqual(getGridPartitions(dimensions, 3, 2, 100), { columns: [0, 500, 1100, 1600], rows: [0, 500, 1000] });
+  assert.deepEqual(getGridPartitions({ width: 1599, height: 1000 }, 3, 1, 100).columns, [0, 500, 1100, 1500], 'cropping the last strip does not move a historic interior cut');
 });
 
 test('variable card layout uses each source rectangle and focused sheet dimensions', () => {

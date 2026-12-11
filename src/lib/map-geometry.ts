@@ -68,7 +68,8 @@ function partitionAxis(length: number, count: number, cellSize: number, offset: 
   const boundaries = [startPosition];
   let previous = firstBoundary;
   for (let part = 1; part < count; part++) {
-    const ideal = Math.round(gridCoordinate(startPosition + (endPosition - startPosition) * part / count, cellSize, offset));
+    // Keep historic interior cuts stable when only the outer strips are cropped away.
+    const ideal = Math.round(gridCoordinate(length * part / count, cellSize, offset));
     const index = Math.max(previous + 1, Math.min(lastBoundary - (count - part), ideal));
     const position = offset + index * cellSize;
     if (!Number.isFinite(position) || position <= boundaries[boundaries.length - 1] || position >= endPosition) {
