@@ -147,6 +147,8 @@ export default function ControlPanel(props: ControlPanelProps) {
   const validSplit = !gridError && splitCols <= limits.cols && splitRows <= limits.rows;
   const changeZoom = (value: number) => selectedSliceIndex === null ? onImageZoomChange?.(value) : onSliceImageSettingsChange?.(selectedSliceIndex, { zoom: value });
   const changePan = (value: { x: number; y: number }) => selectedSliceIndex === null ? onPanOffsetChange?.(value) : onSliceImageSettingsChange?.(selectedSliceIndex, { panOffset: value });
+  const requestedCols = imageDimensions ? Math.round(imageDimensions.width / cellPx) : cols;
+  const sliderCols = Math.min(100, Math.max(4, requestedCols));
   const referenceControls = (
     <div className="space-y-3 rounded-lg border bg-muted/20 p-3">
       <Toggle label="Fargede referansekanter" checked={showReferencePoints} onChange={value => onToggleReferencePoints?.(value)} />
@@ -180,7 +182,7 @@ export default function ControlPanel(props: ControlPanelProps) {
       </div>
       <fieldset disabled={!hasImage} className="min-w-0 disabled:opacity-50">
         <Section number="1" title="Rutenett" icon={<Grid2X2 className="h-4 w-4" />}>
-          <div className="space-y-3"><div className="flex justify-between"><Label htmlFor={densityId} className="text-xs">Ruter i kartets bredde</Label><span className="text-xs font-semibold tabular-nums">{cols} kolonner</span></div><Slider aria-label="Ruter i kartets bredde" id={densityId} min={4} max={100} step={1} value={[Math.min(100, Math.max(4, cols))]} onValueChange={([value]) => { if (imageDimensions) setCellSize(unit === 'px' ? imageDimensions.width / value : imageDimensions.width / value * 25.4 / dpi); }} /></div>
+          <div className="space-y-3"><div className="flex justify-between"><Label htmlFor={densityId} className="text-xs">Ruter i kartets bredde</Label><span className="text-xs font-semibold tabular-nums">{cols} kolonner</span></div><Slider aria-label="Ruter i kartets bredde" id={densityId} min={4} max={100} step={1} value={[sliderCols]} onValueChange={([value]) => { if (imageDimensions) setCellSize(unit === 'px' ? imageDimensions.width / value : imageDimensions.width / value * 25.4 / dpi); }} /></div>
           <Toggle label="Koordinater i rutene" checked={showCenterCoords} onChange={setShowCenterCoords} />
           <div className="grid grid-cols-3 gap-3">{[['Linjer', gridColor, setGridColor], ['Tekst', labelColor, setLabelColor], ['Ramme', backgroundColor, setBackgroundColor]].map(([name, color, setter]) => <label key={String(name)} className="space-y-1 text-xs text-muted-foreground"><span>{String(name)}</span><input aria-label={`${name} farge`} className="h-8 w-full cursor-pointer rounded border bg-background p-0.5" type="color" value={color as string} onChange={event => (setter as (color: string) => void)(event.target.value)} /></label>)}</div>
           {referenceControls}
