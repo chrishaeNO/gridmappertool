@@ -147,7 +147,7 @@ export default function ControlPanel(props: ControlPanelProps) {
   const validSplit = !gridError && splitCols <= limits.cols && splitRows <= limits.rows;
   const changeZoom = (value: number) => selectedSliceIndex === null ? onImageZoomChange?.(value) : onSliceImageSettingsChange?.(selectedSliceIndex, { zoom: value });
   const changePan = (value: { x: number; y: number }) => selectedSliceIndex === null ? onPanOffsetChange?.(value) : onSliceImageSettingsChange?.(selectedSliceIndex, { panOffset: value });
-  const requestedCols = imageDimensions ? Math.round(imageDimensions.width / cellPx) : cols;
+  const requestedCols = imageDimensions ? Math.floor(imageDimensions.width / cellPx + 1e-9) : cols;
   const sliderCols = Math.min(100, Math.max(4, requestedCols));
   const referenceControls = (
     <div className="space-y-3 rounded-lg border bg-muted/20 p-3">

@@ -518,7 +518,11 @@ function twoPagePdf() {
   await density.focus(); await widePage.keyboard.press('ArrowRight');
   await widePage.getByTestId('sheet-map-0').waitFor();
   assert.equal(await density.getAttribute('aria-valuenow'), '6', 'one keyboard step reaches the first density with a full row');
-  console.log('PASS recovery: keyboard density control escapes a too-coarse grid on wide maps');
+  await number(widePage, 'Rutestørrelse (px)', 67);
+  assert.equal(await density.getAttribute('aria-valuenow'), '23', 'a wide partial column is not counted as a full column');
+  await density.focus(); await widePage.keyboard.press('ArrowRight');
+  assert.equal(await density.getAttribute('aria-valuenow'), '24', 'keyboard increments add exactly one column');
+  console.log('PASS recovery: keyboard density control escapes a too-coarse grid on wide maps without skipping counts');
 
   const guestContext = await browser.newContext({ viewport: { width: 1200, height: 900 } });
   await mockContext(guestContext, false);
