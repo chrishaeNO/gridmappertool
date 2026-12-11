@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { projectLocation, unprojectPoint, selectionRectangle, rectangleBounds, visibleMapTiles, parseAddressResults, parsePlaceResults } from '../src/lib/map-source.ts';
+import { projectLocation, unprojectPoint, selectionRectangle, rectangleBounds, visibleMapTiles, expandedSelectionRectangle, viewportRectangleToWorld, clampWorldRectangle, tilesInWorldRectangle, worldRectangleBounds, parseAddressResults, parsePlaceResults } from '../src/lib/map-source.ts';
 
 const close = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-7, `${actual} ≠ ${expected}`);
 
@@ -36,6 +36,24 @@ test('viewport and crop bounds have correct north-up orientation and aspect', ()
   const nw = projectLocation({ longitude: crop.west, latitude: crop.north }, 16);
   const se = projectLocation({ longitude: crop.east, latitude: crop.south }, 16);
   close((se.x - nw.x) / (se.y - nw.y), 500 / 300);
+});
+
+test('capture export expands the selected area with margin and renders exact world tiles', () => {
+  const selected = { x: 300, y: 200, width: 300, height: 200 };
+  assert.deepEqual(expandedSelectionRectangle(selected), { x: 240, y: 160, width: 420, height: 280 });
+  const center = { longitude: 10.7522, latitude: 59.9139 };
+  const viewport = { width: 1000, height: 600 };
+  const worldRect = viewportRectangleToWorld(expandedSelectionRectangle(selected), viewport, center, 16);
+  const point = projectLocation(center, 16);
+  close(worldRect.x, point.x - 500 + 240);
+  close(worldRect.y, point.y - 300 + 160);
+  const clamped = clampWorldRectangle({ x: -10.2, y: 20.1, width: 100.2, height: 80.2 }, 16);
+  assert.deepEqual(clamped, { x: 0, y: 20.1, width: 101, height: 81 });
+  const tiles = tilesInWorldRectangle({ x: 250, y: 250, width: 300, height: 200 }, 16);
+  assert.equal(tiles.length, 6);
+  assert.deepEqual(tiles[0], { x: 0, y: 0, left: -250, top: -250 });
+  const bounds = worldRectangleBounds({ x: 1000, y: 2000, width: 300, height: 200 }, 16);
+  assert.ok(bounds.north > bounds.south && bounds.east > bounds.west);
 });
 
 test('only tiles intersecting the displayed viewport are requested', () => {

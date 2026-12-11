@@ -15,7 +15,7 @@ test('dense row labels cannot collide even at high viewing or export zoom', () =
   }
 });
 
-test('wide column references and partial edge cells retain correct IDs without overlapping labels', () => {
+test('wide column references and complete edge cells retain correct IDs without overlapping labels', () => {
   const shown = selectAxisLabels(cells, 'column', 16, 2, () => 'AAAA');
   for (let i = 1; i < shown.length; i++) assert.ok(shown[i].center - shown[i - 1].center >= 55.2);
   const partial = [{ index: 8, start: 0, end: 2, center: 1 }, { index: 9, start: 2, end: 7, center: 4.5 }, { index: 10, start: 7, end: 107, center: 57 }];

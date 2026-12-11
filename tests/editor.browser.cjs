@@ -363,7 +363,7 @@ function twoPagePdf() {
   const centerLabels = await page.getByTestId('sheet-map-4').locator('text').allTextContents();
   assert.ok(centerLabels.includes('L11'), 'full cells retain center coordinates');
   assert.equal(centerLabels.includes('K11'), false, 'column K belongs to the preceding aligned sheet');
-  assert.equal(centerLabels.includes('Q21'), false, 'thin partial final row does not overflow text');
+  assert.equal(centerLabels.includes('Q21'), false, 'row 21 is outside the cropped full-cell grid');
   await page.getByLabel('Kartnavn', { exact: true }).evaluate(input => { input.closest('.overflow-y-auto').scrollTop = 0; });
   await page.getByRole('button', { name: 'Tilpass visning', exact: true }).click();
   await screenshot(page, 'gridmapper-six-sheets.png');
@@ -498,6 +498,32 @@ function twoPagePdf() {
   await landscapeExport.waitFor({ state: 'hidden' });
   assert.deepEqual(state.errors, [], 'no unhandled browser runtime errors');
   console.log('PASS mobile: responsive editor, current crop/north in controls, real PNG download');
+
+  const widePage = await context.newPage(); watch(widePage);
+  const wideAuth = widePage.waitForResponse(response => response.url().endsWith('/api/auth/me'));
+  await widePage.goto(base, { waitUntil: 'domcontentloaded' }); await wideAuth;
+  const widePng = await widePage.evaluate(() => {
+    const canvas = document.createElement('canvas'); canvas.width = 1600; canvas.height = 300;
+    const drawing = canvas.getContext('2d'); drawing.fillStyle = '#e8eddd'; drawing.fillRect(0, 0, 1600, 300);
+    drawing.fillStyle = '#536476'; drawing.fillRect(100, 80, 500, 120); drawing.fillStyle = '#b1c69a'; drawing.fillRect(800, 40, 650, 200);
+    return canvas.toDataURL('image/png').split(',')[1];
+  });
+  await widePage.getByLabel('Velg kartfil', { exact: true }).setInputFiles({ name: 'bredt-omraade.png', mimeType: 'image/png', buffer: Buffer.from(widePng, 'base64') });
+  await widePage.getByTestId('sheet-map-0').waitFor();
+  await widePage.getByText('Finjuster rutenettet', { exact: true }).click();
+  await number(widePage, 'Rutestørrelse (px)', 301);
+  await widePage.locator('[role="alert"]').first().waitFor();
+  const density = widePage.getByRole('slider', { name: 'Ruter i kartets bredde', exact: true });
+  assert.equal(await density.getAttribute('aria-valuenow'), '5', 'an invalid wide map still exposes its requested density');
+  await density.focus(); await widePage.keyboard.press('ArrowRight');
+  await widePage.getByTestId('sheet-map-0').waitFor();
+  assert.equal(await density.getAttribute('aria-valuenow'), '6', 'one keyboard step reaches the first density with a full row');
+  await number(widePage, 'Rutestørrelse (px)', 67);
+  assert.equal(await density.getAttribute('aria-valuenow'), '23', 'a wide partial column is not counted as a full column');
+  await density.focus(); await widePage.keyboard.press('ArrowRight');
+  assert.equal(await density.getAttribute('aria-valuenow'), '24', 'keyboard increments add exactly one column');
+  console.log('PASS recovery: keyboard density control escapes a too-coarse grid on wide maps without skipping counts');
+
   const guestContext = await browser.newContext({ viewport: { width: 1200, height: 900 } });
   await mockContext(guestContext, false);
   const guest = await guestContext.newPage(); watch(guest);
